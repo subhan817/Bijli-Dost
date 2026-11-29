@@ -1,6 +1,8 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { env, isGeminiConfigured } from '../config/env.js';
 
+const GEMINI_TIMEOUT_MS = 45_000;
+
 let aiClient = null;
 function getGeminiClient() {
   if (!isGeminiConfigured()) {
@@ -10,6 +12,15 @@ function getGeminiClient() {
     aiClient = new GoogleGenAI({ apiKey: env.geminiApiKey });
   }
   return aiClient;
+}
+
+function withTimeout(promise, ms = GEMINI_TIMEOUT_MS) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), ms)
+    ),
+  ]);
 }
 
 const billAnalysisSchema = {
@@ -205,17 +216,23 @@ Selected provider hint: ${provider}. ${prevContext}`;
   }
 
   try {
-    const response = await client.models.generateContent({
-      model: env.geminiModel,
-      contents: [{ role: 'user', parts }],
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: billAnalysisSchema,
-        temperature: 0.1,
-      },
-    });
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: env.geminiModel,
+        contents: [{ role: 'user', parts }],
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: billAnalysisSchema,
+          temperature: 0.1,
+        },
+      })
+    );
 
-    const parsed = JSON.parse(response.text);
+    const parsed = JSON.parse(response.text || '{}');
+    if (!parsed || typeof parsed !== 'object' || !parsed.charges || !parsed.aiInsights) {
+      throw new Error('MALFORMED_AI_RESPONSE');
+    }
+
     const billingMonth = parsed.billingMonth || 'Uploaded Bill';
 
     return {
@@ -225,6 +242,8 @@ Selected provider hint: ${provider}. ${prevContext}`;
       billingPeriod: parsed.billingPeriod || 'Extracted from uploaded bill',
       dueDate: parsed.dueDate || 'Not detected',
       consumerRef: parsed.consumerRef || 'Not detected',
+      previousReading: parsed.previousReading ?? null,
+      currentReading: parsed.currentReading ?? null,
       unitsConsumed: parsed.unitsConsumed ?? 0,
       totalPayable: parsed.totalPayable ?? 0,
       daysRemaining: 15,
@@ -237,14 +256,20 @@ Selected provider hint: ${provider}. ${prevContext}`;
   } catch (err) {
     const rawMsg = String(err?.message || err || '');
     console.error('Gemini bill analysis failed:', rawMsg);
+    if (rawMsg === 'GEMINI_TIMEOUT') {
+      throw new Error('Gemini analysis timed out. Please try again with a smaller or clearer bill.');
+    }
+    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
+      throw new Error('Gemini API rate limit reached. Please wait a minute and try again.');
+    }
     if (rawMsg.includes('SERVICE_DISABLED') || rawMsg.includes('PERMISSION_DENIED')) {
       throw new Error(
-        'Gemini API is disabled on the Google Cloud project for your API key. Enable Generative Language API in Google Cloud Console (or update GEMINI_API_KEY in .env), or click "Try Sample Bill" to test Demo Mode.'
+        'Gemini API is disabled on the Google Cloud project for your API key. Enable Generative Language API in Google Cloud Console, or use "Try Sample Bill" for Demo Mode.'
       );
     }
     if (rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('401')) {
       throw new Error(
-        'The configured GEMINI_API_KEY in .env was rejected. Please verify the key, or click "Try Sample Bill" to test Demo Mode.'
+        'The configured GEMINI_API_KEY was rejected. Please verify the key on the server.'
       );
     }
     throw new Error(
@@ -266,17 +291,22 @@ Previous Bill: ${previousBill ? `${previousBill.billingMonth}, ${previousBill.un
 Do not invent tariffs or claim fraud without evidence. Generate concise, actionable, plain-language insights in both English (en) and natural Urdu (ur).`;
 
   try {
-    const response = await client.models.generateContent({
-      model: env.geminiModel,
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: billAnalysisSchema.properties.aiInsights,
-        temperature: 0.3,
-      },
-    });
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: env.geminiModel,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: billAnalysisSchema.properties.aiInsights,
+          temperature: 0.3,
+        },
+      })
+    );
 
-    const aiInsights = JSON.parse(response.text);
+    const aiInsights = JSON.parse(response.text || '{}');
+    if (!aiInsights?.en || !aiInsights?.ur) {
+      return { aiInsights: bill.aiInsights, source: 'fallback' };
+    }
     return { aiInsights, source: 'gemini' };
   } catch (err) {
     console.error('Gemini insight refresh failed:', err?.message || err);
@@ -298,6 +328,7 @@ export async function generateCalculatorTipsWithGemini({ appliances, totalKwh, e
   }
 
   const summary = appliances
+    .slice(0, 20)
     .map((a) => `${a.name}: qty ${a.qty}, ${a.watts}W, ${a.hours}h/day, ${a.days} days/month`)
     .join('\n');
 
@@ -308,26 +339,28 @@ ${summary}
 Return 3 concise, practical, bullet-ready energy-saving recommendations tailored specifically to this household's appliance mix without inventing tariff figures.`;
 
   try {
-    const response = await client.models.generateContent({
-      model: env.geminiModel,
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            tips: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+    const response = await withTimeout(
+      client.models.generateContent({
+        model: env.geminiModel,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              tips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
             },
+            required: ['tips'],
           },
-          required: ['tips'],
+          temperature: 0.3,
         },
-        temperature: 0.3,
-      },
-    });
+      })
+    );
 
-    const parsed = JSON.parse(response.text);
+    const parsed = JSON.parse(response.text || '{}');
     return {
       source: 'gemini',
       tips: Array.isArray(parsed.tips) ? parsed.tips.slice(0, 4) : [],

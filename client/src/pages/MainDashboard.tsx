@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -12,23 +13,37 @@ import {
   YAxis,
 } from 'recharts';
 import { AppShell } from '@/components/layout/AppShell';
+import { AnimatedNumber } from '@/components/ui/animated-number';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/context/AppContext';
-import { formatKwh, formatPKR } from '@/lib/utils';
+import { api } from '@/lib/api';
+import { cn, formatKwh, formatPKR } from '@/lib/utils';
+import type { ApplianceItem } from '@/types/bill';
+
+type RangeFilter = '3M' | '6M' | 'ALL';
 
 export function MainDashboard() {
-  const { bills, preferences, language } = useApp();
+  const { bills, loadingBills, preferences, language } = useApp();
+  const [range, setRange] = useState<RangeFilter>('6M');
+  const [appliances, setAppliances] = useState<ApplianceItem[]>([]);
+
+  useEffect(() => {
+    api
+      .getAppliances()
+      .then((res) => setAppliances(res.appliances || []))
+      .catch(() => {});
+  }, []);
 
   const currentBill = bills[0];
   const previousBill = bills[1];
-
   const firstName = preferences.displayName.split(' ')[0] || 'Subhan';
 
-  // Chronological order (oldest -> latest) for 6-month trend charts
+  const sliceCount = range === '3M' ? 3 : range === '6M' ? 6 : bills.length;
   const chartData = [...bills]
-    .slice(0, 6)
+    .slice(0, sliceCount)
     .reverse()
     .map((b, idx, arr) => ({
       month: b.shortMonth,
@@ -54,6 +69,18 @@ export function MainDashboard() {
       ? (((currentBill.unitsConsumed - previousBill.unitsConsumed) / previousBill.unitsConsumed) * 100).toFixed(1)
       : '19.6';
 
+  const applianceStats = appliances
+    .map((a) => ({
+      ...a,
+      kwh: (a.qty * a.watts * a.hours * a.days) / 1000,
+    }))
+    .sort((a, b) => b.kwh - a.kwh);
+
+  const estimatedMonthlyKwh = applianceStats.reduce((sum, a) => sum + a.kwh, 0);
+  const estimatedMonthlyBill = Math.round(
+    estimatedMonthlyKwh * (estimatedMonthlyKwh > 300 ? 52 : 42)
+  );
+  const topAppliances = applianceStats.slice(0, 3);
   const recentBills = bills.slice(0, 3);
 
   return (
@@ -71,8 +98,8 @@ export function MainDashboard() {
         </Button>
       }
     >
-      {/* Greeting */}
-      <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      {/* Greeting & Range Filter */}
+      <section className="animate-fade-in flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div dir={language === 'ur' ? 'rtl' : 'ltr'}>
           <h1 className="font-headline text-headline-lg text-text-primary">
             {language === 'ur' ? `صبح بخیر، ${firstName}` : `Good morning, ${firstName}`}
@@ -80,14 +107,39 @@ export function MainDashboard() {
           <p className="font-body text-body-md text-text-secondary mt-1">
             {language === 'ur'
               ? 'یہاں آپ کے گھر کے بجلی کے استعمال کا خلاصہ ہے۔'
-              : "Here's your household electricity overview."}
+              : "Here's your household electricity overview and plain-language insights."}
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-card-bg border border-border-hairline self-start sm:self-auto">
-          <span className="font-label text-label-sm text-text-secondary">Meter Ref:</span>
-          <span className="font-mono text-mono-sm text-text-primary tabular-nums">
-            {currentBill?.consumerRef || preferences.meterRef}
-          </span>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className="inline-flex items-center p-0.5 rounded border border-border-hairline bg-card-bg"
+            role="group"
+            aria-label="Chart date range"
+          >
+            {(['3M', '6M', 'ALL'] as RangeFilter[]).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRange(r)}
+                className={cn(
+                  'px-2.5 py-1 rounded-sm font-label text-label-sm transition-colors duration-state-change',
+                  range === r
+                    ? 'bg-primary-navy text-on-primary-navy'
+                    : 'text-text-secondary hover:text-text-primary'
+                )}
+              >
+                {r === 'ALL' ? 'All' : r}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-card-bg border border-border-hairline">
+            <span className="font-label text-label-sm text-text-secondary">Meter Ref:</span>
+            <span className="font-mono text-mono-sm text-text-primary tabular-nums">
+              {currentBill?.consumerRef || preferences.meterRef}
+            </span>
+          </div>
         </div>
       </section>
 
@@ -96,88 +148,113 @@ export function MainDashboard() {
         aria-label="Key electricity metrics"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-md items-stretch"
       >
-        <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-label text-label-md text-text-secondary">Current Bill</h2>
-            <span className="material-symbols-outlined text-[18px] text-text-secondary" aria-hidden="true">
-              receipt_long
-            </span>
-          </header>
-          <div>
-            <p className="font-headline text-headline-lg text-text-primary tabular-nums">
-              {currentBill ? formatPKR(currentBill.totalPayable) : 'Rs. 18,450'}
-            </p>
-            <p
-              className={`font-body text-body-sm tabular-nums mt-1 ${
-                Number(billPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
-              }`}
+        {loadingBills ? (
+          Array.from({ length: 4 }).map((_, i) => (
+            <Card key={i} className="p-gutter-lg flex flex-col gap-3">
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-8 w-32" />
+              <Skeleton className="h-4 w-40" />
+            </Card>
+          ))
+        ) : (
+          <>
+            <Link
+              to={currentBill ? `/analysis/${currentBill.id}` : '/analysis'}
+              className="block group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-green rounded-md"
             >
-              {Number(billPct) >= 0 ? `+${billPct}%` : `${billPct}%`} compared to previous month
-            </p>
-          </div>
-        </Card>
+              <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3 transition-all duration-150 group-hover:border-primary-green/50 group-hover:shadow-md">
+                <header className="flex items-center justify-between gap-2">
+                  <h2 className="font-label text-label-md text-text-secondary">Current Bill</h2>
+                  <span className="material-symbols-outlined text-[18px] text-text-secondary group-hover:text-primary-green transition-colors" aria-hidden="true">
+                    receipt_long
+                  </span>
+                </header>
+                <div>
+                  <p className="font-headline text-headline-lg text-text-primary">
+                    <AnimatedNumber value={currentBill?.totalPayable || 18450} prefix="Rs. " />
+                  </p>
+                  <p
+                    className={`font-body text-body-sm tabular-nums mt-1 ${
+                      Number(billPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
+                    }`}
+                  >
+                    {Number(billPct) >= 0 ? `+${billPct}%` : `${billPct}%`} vs previous month
+                  </p>
+                </div>
+              </Card>
+            </Link>
 
-        <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-label text-label-md text-text-secondary">Units Consumed</h2>
-            <span className="material-symbols-outlined text-[18px] text-electric-blue" aria-hidden="true">
-              bolt
-            </span>
-          </header>
-          <div>
-            <p className="font-headline text-headline-lg text-text-primary tabular-nums">
-              {currentBill ? formatKwh(currentBill.unitsConsumed) : '342 kWh'}
-            </p>
-            <p
-              className={`font-body text-body-sm tabular-nums mt-1 ${
-                Number(unitPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
-              }`}
+            <Link
+              to={currentBill ? `/analysis/${currentBill.id}` : '/analysis'}
+              className="block group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-green rounded-md"
             >
-              {Number(unitPct) >= 0 ? `+${unitPct}%` : `${unitPct}%`} compared to previous month
-            </p>
-          </div>
-        </Card>
+              <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3 transition-all duration-150 group-hover:border-primary-green/50 group-hover:shadow-md">
+                <header className="flex items-center justify-between gap-2">
+                  <h2 className="font-label text-label-md text-text-secondary">Units Consumed</h2>
+                  <span className="material-symbols-outlined text-[18px] text-primary-green" aria-hidden="true">
+                    bolt
+                  </span>
+                </header>
+                <div>
+                  <p className="font-headline text-headline-lg text-text-primary">
+                    <AnimatedNumber value={currentBill?.unitsConsumed || 342} suffix=" kWh" />
+                  </p>
+                  <p
+                    className={`font-body text-body-sm tabular-nums mt-1 ${
+                      Number(unitPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
+                    }`}
+                  >
+                    {Number(unitPct) >= 0 ? `+${unitPct}%` : `${unitPct}%`} vs previous month
+                  </p>
+                </div>
+              </Card>
+            </Link>
 
-        <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-label text-label-md text-text-secondary">Previous Bill</h2>
-            <span className="material-symbols-outlined text-[18px] text-text-secondary" aria-hidden="true">
-              event_repeat
-            </span>
-          </header>
-          <div>
-            <p className="font-headline text-headline-lg text-text-primary tabular-nums">
-              {previousBill ? formatPKR(previousBill.totalPayable) : 'Rs. 16,400'}
-            </p>
-            <p className="font-body text-body-sm text-text-secondary tabular-nums mt-1">
-              {previousBill
-                ? `${previousBill.billingMonth} • ${formatKwh(previousBill.unitsConsumed)}`
-                : 'October 2026 • 286 kWh'}
-            </p>
-          </div>
-        </Card>
+            <Link
+              to="/calculator"
+              className="block group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-green rounded-md"
+            >
+              <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3 transition-all duration-150 group-hover:border-primary-green/50 group-hover:shadow-md">
+                <header className="flex items-center justify-between gap-2">
+                  <h2 className="font-label text-label-md text-text-secondary">
+                    Estimated Monthly Bill
+                  </h2>
+                  <Badge variant="info">Estimate</Badge>
+                </header>
+                <div>
+                  <p className="font-headline text-headline-lg text-text-primary">
+                    <AnimatedNumber value={estimatedMonthlyBill || 32344} prefix="Rs. " />
+                  </p>
+                  <p className="font-body text-body-sm text-text-secondary tabular-nums mt-1">
+                    Based on {Math.round(estimatedMonthlyKwh)} kWh appliance profile
+                  </p>
+                </div>
+              </Card>
+            </Link>
 
-        <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3">
-          <header className="flex items-center justify-between gap-2">
-            <h2 className="font-label text-label-md text-text-secondary">Next Due Date</h2>
-            <span className="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">
-              calendar_today
-            </span>
-          </header>
-          <div>
-            <p className="font-headline text-title-lg text-text-primary tabular-nums whitespace-nowrap">
-              {currentBill?.dueDate || '15 December 2026'}
-            </p>
-            <p className="font-body text-body-sm text-on-warning-soft mt-1">
-              {currentBill?.daysRemaining ?? 17} days remaining
-            </p>
-          </div>
-        </Card>
+            <Card className="h-full p-gutter-lg flex flex-col justify-between gap-3">
+              <header className="flex items-center justify-between gap-2">
+                <h2 className="font-label text-label-md text-text-secondary">Next Due Date</h2>
+                <span className="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">
+                  calendar_today
+                </span>
+              </header>
+              <div>
+                <p className="font-headline text-title-lg text-text-primary tabular-nums whitespace-nowrap">
+                  {currentBill?.dueDate || '15 December 2026'}
+                </p>
+                <p className="font-body text-body-sm text-on-warning-soft mt-1">
+                  {currentBill?.daysRemaining ?? 17} days remaining • Prev:{' '}
+                  {previousBill ? formatPKR(previousBill.totalPayable) : 'Rs. 16,400'}
+                </p>
+              </div>
+            </Card>
+          </>
+        )}
       </section>
 
       {/* Main Analytics Row (Recharts) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
-        {/* Monthly Electricity Consumption Bar Chart */}
         <Card className="lg:col-span-6 p-gutter-lg flex flex-col justify-between gap-4">
           <header className="flex items-start justify-between gap-4">
             <div>
@@ -190,7 +267,7 @@ export function MainDashboard() {
             </div>
             <div className="flex items-center gap-3 shrink-0">
               <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-text-secondary">
-                <span className="w-2.5 h-2.5 rounded-sm bg-electric-blue" aria-hidden="true" />
+                <span className="w-2.5 h-2.5 rounded-sm bg-primary-green" aria-hidden="true" />
                 Current
               </span>
               <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-text-secondary">
@@ -211,28 +288,20 @@ export function MainDashboard() {
                   dataKey="month"
                   axisLine={{ stroke: '#E2E8F0' }}
                   tickLine={false}
-                  tick={{ fill: '#556075', fontSize: 12 }}
+                  tick={{ fill: '#64748B', fontSize: 12 }}
                 />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: '#556075', fontSize: 11 }}
-                />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748B', fontSize: 11 }} />
                 <Tooltip
-                  cursor={{ fill: '#F8FAFC' }}
-                  contentStyle={{
-                    borderRadius: '6px',
-                    borderColor: '#E2E8F0',
-                    fontSize: '12px',
-                  }}
-                  formatter={(value: number) => [`${value} kWh`, 'Units']}
+                  cursor={{ fill: '#F8FBFA' }}
+                  contentStyle={{ borderRadius: '6px', borderColor: '#E2E8F0', fontSize: '12px' }}
+                  formatter={(value) => [`${Number(value ?? 0)} kWh`, 'Units']}
                 />
                 <Bar dataKey="kwh" radius={[4, 4, 0, 0]} maxBarSize={38}>
                   {chartData.map((entry) => (
                     <Cell
                       key={entry.fullMonth}
-                      fill={entry.isCurrent ? '#3478F6' : '#EFF3F9'}
-                      stroke={entry.isCurrent ? '#3478F6' : '#CBD5E1'}
+                      fill={entry.isCurrent ? '#16A36A' : '#E8F5EE'}
+                      stroke={entry.isCurrent ? '#16A36A' : '#CBD5E1'}
                     />
                   ))}
                 </Bar>
@@ -241,7 +310,6 @@ export function MainDashboard() {
           </div>
         </Card>
 
-        {/* Monthly Bill Expenditure Line Chart */}
         <Card className="lg:col-span-6 p-gutter-lg flex flex-col justify-between gap-4">
           <header className="flex items-start justify-between gap-4">
             <div>
@@ -265,29 +333,25 @@ export function MainDashboard() {
                   dataKey="month"
                   axisLine={{ stroke: '#E2E8F0' }}
                   tickLine={false}
-                  tick={{ fill: '#556075', fontSize: 12 }}
+                  tick={{ fill: '#64748B', fontSize: 12 }}
                 />
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#556075', fontSize: 11 }}
+                  tick={{ fill: '#64748B', fontSize: 11 }}
                   tickFormatter={(v) => `${Math.round(v / 1000)}k`}
                 />
                 <Tooltip
-                  contentStyle={{
-                    borderRadius: '6px',
-                    borderColor: '#E2E8F0',
-                    fontSize: '12px',
-                  }}
-                  formatter={(value: number) => [formatPKR(value), 'Bill']}
+                  contentStyle={{ borderRadius: '6px', borderColor: '#E2E8F0', fontSize: '12px' }}
+                  formatter={(value) => [formatPKR(Number(value ?? 0)), 'Bill']}
                 />
                 <Line
                   type="monotone"
                   dataKey="amount"
-                  stroke="#3478F6"
+                  stroke="#102A43"
                   strokeWidth={2.5}
-                  dot={{ r: 4, fill: '#FFFFFF', stroke: '#3478F6', strokeWidth: 2 }}
-                  activeDot={{ r: 5, fill: '#3478F6', stroke: '#FFFFFF', strokeWidth: 2 }}
+                  dot={{ r: 4, fill: '#FFFFFF', stroke: '#16A36A', strokeWidth: 2 }}
+                  activeDot={{ r: 5, fill: '#16A36A', stroke: '#FFFFFF', strokeWidth: 2 }}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -306,26 +370,22 @@ export function MainDashboard() {
         </Card>
       </section>
 
-      {/* AI Insight Panel + Recent Activity */}
+      {/* AI Insight Panel + Top Appliances + Recent Activity */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch">
-        {/* AI Insight Panel */}
         <Card className="lg:col-span-5 p-gutter-lg flex flex-col justify-between gap-5">
           <div className="flex flex-col gap-3">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded bg-electric-blue-soft text-electric-blue-hover flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded bg-electric-blue-soft text-on-electric-blue-soft flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                     auto_awesome
                   </span>
                 </div>
                 <h2 className="font-title text-title-md text-text-primary">
-                  Your AI Electricity Insights
+                  Why Your Bill Changed
                 </h2>
               </div>
-              <Badge
-                variant={currentBill?.status === 'Attention' ? 'warning' : 'success'}
-                dot
-              >
+              <Badge variant={currentBill?.status === 'Attention' ? 'warning' : 'success'} dot>
                 {currentBill?.status === 'Attention' ? 'Attention required' : 'On track'}
               </Badge>
             </header>
@@ -339,13 +399,38 @@ export function MainDashboard() {
             </p>
 
             <div className="bg-surface-subtle border border-border-hairline rounded p-3 flex items-center justify-between gap-3">
-              <span className="font-body text-body-sm text-text-secondary">
-                Slab Crossing Impact
-              </span>
+              <span className="font-body text-body-sm text-text-secondary">Slab Crossing Impact</span>
               <span className="font-label text-label-md text-text-primary tabular-nums">
                 {currentBill?.slabTransition || '201–300 → 301–400 kWh'}
               </span>
             </div>
+
+            {topAppliances.length > 0 && (
+              <div className="pt-2 border-t border-border-hairline flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-sm text-text-secondary">
+                    Top Contributing Appliances (Estimate)
+                  </span>
+                  <Link
+                    to="/calculator"
+                    className="font-label text-label-sm text-primary-green hover:underline"
+                  >
+                    Adjust
+                  </Link>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {topAppliances.map((app) => (
+                    <span
+                      key={app.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-subtle border border-border-hairline font-body text-body-sm text-text-primary"
+                    >
+                      <span>{app.name}:</span>
+                      <span className="font-label tabular-nums">{Math.round(app.kwh)} kWh</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <footer>
@@ -360,18 +445,17 @@ export function MainDashboard() {
           </footer>
         </Card>
 
-        {/* Recent Activity */}
         <Card className="lg:col-span-7 p-gutter-lg flex flex-col justify-between gap-4">
           <header className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-title text-title-md text-text-primary">Recent Activity</h2>
               <p className="font-body text-body-sm text-text-secondary">
-                Last three uploaded electricity bills
+                Click any bill to inspect its full rupee-by-rupee breakdown
               </p>
             </div>
             <Link
               to="/history"
-              className="font-label text-label-md text-electric-blue-hover hover:text-primary-navy"
+              className="font-label text-label-md text-primary-green hover:text-primary-navy"
             >
               View all
             </Link>

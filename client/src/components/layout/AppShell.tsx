@@ -37,11 +37,30 @@ export function AppShell({
   children,
   maxWidthClass = 'max-w-7xl',
 }: AppShellProps) {
-  const { language, setLanguage, preferences, updatePreferences, health, bills } = useApp();
+  const {
+    language,
+    setLanguage,
+    preferences,
+    updatePreferences,
+    health,
+    bills,
+    user,
+    authEnabled,
+    authModalOpen,
+    setAuthModalOpen,
+    signIn,
+    signUp,
+    signOut,
+  } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [formState, setFormState] = useState({
     displayName: preferences.displayName,
     provider: preferences.provider,
@@ -77,6 +96,24 @@ export function AppShell({
       setSettingsOpen(false);
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      if (authMode === 'signin') {
+        await signIn(authEmail, authPassword);
+      } else {
+        await signUp(authEmail, authPassword);
+      }
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthBusy(false);
     }
   };
 
@@ -286,6 +323,16 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 relative">
+            {authEnabled && !user && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAuthModalOpen(true)}
+              >
+                Sign In
+              </Button>
+            )}
             {headerActions}
 
             <div className="relative">
@@ -531,14 +578,107 @@ export function AppShell({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">
-                  Cancel
+            <div className="flex items-center justify-between gap-2 pt-2">
+              {authEnabled && user ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    signOut();
+                    setSettingsOpen(false);
+                  }}
+                >
+                  Sign Out
                 </Button>
-              </DialogClose>
-              <Button type="submit" disabled={savingSettings}>
-                {savingSettings ? 'Saving...' : 'Save Preferences'}
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2.5">
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    Cancel
+                  </Button>
+                </DialogClose>
+                <Button type="submit" disabled={savingSettings}>
+                  {savingSettings ? 'Saving...' : 'Save Preferences'}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Supabase Auth Modal */}
+      <Dialog open={authModalOpen} onOpenChange={setAuthModalOpen}>
+        <DialogContent>
+          <div className="flex items-center justify-between pb-3 mb-4 border-b border-border-hairline">
+            <div>
+              <h2 className="font-title text-title-lg text-text-primary">
+                {authMode === 'signin' ? 'Sign in to Bijli Dost' : 'Create Household Account'}
+              </h2>
+              <p className="font-body text-body-sm text-text-secondary">
+                Access your private electricity bills and appliance history.
+              </p>
+            </div>
+            <DialogClose asChild>
+              <button
+                type="button"
+                className="p-1.5 rounded text-text-secondary hover:text-text-primary"
+                aria-label="Close sign in"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </DialogClose>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3.5">
+            {authError && (
+              <div className="rounded border border-danger/30 bg-danger-soft px-3 py-2 text-on-danger-soft font-body text-body-sm">
+                {authError}
+              </div>
+            )}
+            <div>
+              <label className="block font-label text-label-sm text-text-secondary mb-1">
+                Email
+              </label>
+              <Input
+                type="email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                required
+                placeholder="household@example.com"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-sm text-text-secondary mb-1">
+                Password
+              </label>
+              <Input
+                type="password"
+                minLength={6}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                required
+                placeholder="At least 6 characters"
+              />
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError(null);
+                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                }}
+                className="font-label text-label-sm text-electric-blue-hover hover:underline"
+              >
+                {authMode === 'signin' ? 'Need an account? Sign up' : 'Have an account? Sign in'}
+              </button>
+              <Button type="submit" disabled={authBusy}>
+                {authBusy
+                  ? 'Please wait...'
+                  : authMode === 'signin'
+                    ? 'Sign In'
+                    : 'Create Account'}
               </Button>
             </div>
           </form>

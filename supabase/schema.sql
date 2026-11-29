@@ -1,6 +1,6 @@
 -- Bijli Dost Supabase Architecture
 -- Tables: profiles, electricity_bills, bill_analysis, appliance_calculations
--- Includes Row Level Security (RLS) and private Storage bucket policy.
+-- Includes Row Level Security (RLS), indexes, constraints, and private Storage bucket policy.
 
 create extension if not exists "pgcrypto";
 
@@ -17,22 +17,26 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
+drop policy if exists "Users can view own profile" on public.profiles;
 create policy "Users can view own profile"
   on public.profiles for select
   using (auth.uid() = id);
 
+drop policy if exists "Users can upsert own profile" on public.profiles;
 create policy "Users can upsert own profile"
   on public.profiles for insert
   with check (auth.uid() = id);
 
+drop policy if exists "Users can update own profile" on public.profiles;
 create policy "Users can update own profile"
   on public.profiles for update
-  using (auth.uid() = id);
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
 
 -- 2. Electricity Bills
 create table if not exists public.electricity_bills (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   provider text not null,
   billing_month text not null,
   billing_period text,
@@ -54,8 +58,12 @@ create table if not exists public.electricity_bills (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_electricity_bills_user_created
+  on public.electricity_bills (user_id, created_at desc);
+
 alter table public.electricity_bills enable row level security;
 
+drop policy if exists "Users can manage own electricity bills" on public.electricity_bills;
 create policy "Users can manage own electricity bills"
   on public.electricity_bills for all
   using (auth.uid() = user_id)
@@ -65,7 +73,7 @@ create policy "Users can manage own electricity bills"
 create table if not exists public.bill_analysis (
   id uuid primary key default gen_random_uuid(),
   bill_id uuid not null references public.electricity_bills(id) on delete cascade,
-  user_id uuid references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
   analysis_source text not null default 'gemini' check (analysis_source in ('gemini', 'demo')),
   slab_transition text,
   insights_en jsonb not null default '{}'::jsonb,
@@ -73,28 +81,37 @@ create table if not exists public.bill_analysis (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_bill_analysis_bill_id
+  on public.bill_analysis (bill_id);
+
 alter table public.bill_analysis enable row level security;
 
+drop policy if exists "Users can manage own bill analysis" on public.bill_analysis;
 create policy "Users can manage own bill analysis"
   on public.bill_analysis for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
--- 4. Appliance Calculations
+-- 4. Appliance Calculations (composite PK prevents cross-user ID collisions)
 create table if not exists public.appliance_calculations (
-  id text primary key,
-  user_id uuid references auth.users(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  id text not null,
   name text not null,
   icon text not null default 'electrical_services',
-  qty integer not null default 1,
-  watts numeric not null default 100,
-  hours numeric not null default 1,
-  days integer not null default 30,
-  updated_at timestamptz not null default now()
+  qty integer not null default 1 check (qty >= 0 and qty <= 100),
+  watts numeric not null default 100 check (watts >= 0 and watts <= 50000),
+  hours numeric not null default 1 check (hours >= 0 and hours <= 24),
+  days integer not null default 30 check (days >= 0 and days <= 31),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id)
 );
+
+create index if not exists idx_appliance_calculations_user_id
+  on public.appliance_calculations (user_id);
 
 alter table public.appliance_calculations enable row level security;
 
+drop policy if exists "Users can manage own appliance calculations" on public.appliance_calculations;
 create policy "Users can manage own appliance calculations"
   on public.appliance_calculations for all
   using (auth.uid() = user_id)
@@ -105,10 +122,12 @@ insert into storage.buckets (id, name, public)
 values ('bill-documents', 'bill-documents', false)
 on conflict (id) do nothing;
 
+drop policy if exists "Users can upload own bill documents" on storage.objects;
 create policy "Users can upload own bill documents"
   on storage.objects for insert
   with check (bucket_id = 'bill-documents' and auth.uid()::text = (storage.foldername(name))[1]);
 
+drop policy if exists "Users can read own bill documents" on storage.objects;
 create policy "Users can read own bill documents"
   on storage.objects for select
   using (bucket_id = 'bill-documents' and auth.uid()::text = (storage.foldername(name))[1]);

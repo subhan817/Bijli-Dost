@@ -15,13 +15,24 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useApp } from '@/context/AppContext';
+import { api } from '@/lib/api';
 import { formatKwh, formatPKR } from '@/lib/utils';
 
 export function BillHistory() {
-  const { bills } = useApp();
+  const { bills, refreshBills, showToast } = useApp();
   const [search, setSearch] = useState('');
   const [monthFilter, setMonthFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('all');
+
+  const handleDeleteBill = async (id: string, month: string) => {
+    try {
+      await api.deleteBill(id);
+      await refreshBills();
+      showToast(`Removed ${month} from bill history.`, 'info');
+    } catch {
+      showToast('Failed to delete bill.', 'error');
+    }
+  };
 
   const uniqueMonths = useMemo(
     () => Array.from(new Set(bills.map((b) => b.billingMonth))),
@@ -110,7 +121,7 @@ export function BillHistory() {
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={trendData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#E2E8F0" />
+              <CartesianGrid yAxisId="units" strokeDasharray="4 4" vertical={false} stroke="#E2E8F0" />
               <XAxis
                 dataKey="month"
                 axisLine={{ stroke: '#E2E8F0' }}
@@ -137,8 +148,10 @@ export function BillHistory() {
                   borderColor: '#E2E8F0',
                   fontSize: '12px',
                 }}
-                formatter={(value: number, name: string) =>
-                  name === 'bill' ? [formatPKR(value), 'Bill'] : [`${value} kWh`, 'Units']
+                formatter={(value, name) =>
+                  name === 'bill'
+                    ? [formatPKR(Number(value ?? 0)), 'Bill']
+                    : [`${Number(value ?? 0)} kWh`, 'Units']
                 }
               />
               <Line
@@ -260,12 +273,22 @@ export function BillHistory() {
                     </Badge>
                   </td>
                   <td className="px-gutter-md py-3.5 text-right">
-                    <Link
-                      to={`/analysis/${bill.id}`}
-                      className="font-label text-label-md text-electric-blue-hover hover:text-primary-navy"
-                    >
-                      View details
-                    </Link>
+                    <div className="inline-flex items-center gap-3">
+                      <Link
+                        to={`/analysis/${bill.id}`}
+                        className="font-label text-label-md text-electric-blue-hover hover:text-primary-navy"
+                      >
+                        View details
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBill(bill.id, bill.billingMonth)}
+                        className="text-text-secondary hover:text-danger p-1 rounded"
+                        aria-label={`Delete ${bill.billingMonth}`}
+                      >
+                        <span className="material-symbols-outlined text-[16px]">delete</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

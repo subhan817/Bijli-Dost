@@ -1,9 +1,24 @@
+import { supabase } from '@/lib/supabase';
 import type { ApplianceItem, BillRecord, SystemHealth, UserPreferences } from '@/types/bill';
 
 const API_BASE = '/api';
 
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, init);
+  const authHeaders = await getAuthHeaders();
+  const headers = new Headers(init?.headers || {});
+  Object.entries(authHeaders).forEach(([k, v]) => headers.set(k, v));
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {

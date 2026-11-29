@@ -2,14 +2,16 @@
   "name": "bijli-dost",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Bijli Dost — AI Electricity Bill Intelligence Platform for Pakistani Households",
   "scripts": {
     "dev": "concurrently -n API,WEB -c blue,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
-    "build": "npm --prefix client run build",
+    "build": "npm --prefix client install --include=dev --no-audit --no-fund && npm --prefix client run build",
+    "vercel-build": "npm run build",
     "start": "npm --prefix server start",
-    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+    "install:all": "npm install --include=dev && npm --prefix server install --include=dev && npm --prefix client install --include=dev"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

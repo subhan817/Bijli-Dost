@@ -9,25 +9,36 @@ const rootDir = path.resolve(__dirname, '../../..');
 // Load environment variables strictly from the project root .env file on the backend
 dotenv.config({ path: path.join(rootDir, '.env') });
 
+const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+if (process.env.VERCEL_URL) {
+  envOrigins.push(`https://${process.env.VERCEL_URL}`);
+}
+
 export const env = {
   port: Number(process.env.PORT) || 3001,
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
-  supabaseUrl: (process.env.SUPABASE_URL || '').trim(),
-  supabaseKey: (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim(),
+  supabaseUrl: (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim(),
+  supabaseAnonKey: (
     process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
     ''
   ).trim(),
+  allowedOrigins: envOrigins.length > 0 ? envOrigins : defaultOrigins,
   rootDir,
 };
 
 export function isSupabaseConfigured() {
   return Boolean(
     env.supabaseUrl &&
-      env.supabaseKey &&
+      env.supabaseAnonKey &&
       !env.supabaseUrl.includes('your_supabase') &&
-      !env.supabaseKey.includes('your_supabase')
+      !env.supabaseAnonKey.includes('your_supabase')
   );
 }
 

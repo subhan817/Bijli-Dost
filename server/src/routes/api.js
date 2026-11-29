@@ -1,6 +1,8 @@
 import express from 'express';
 import multer from 'multer';
 import { isGeminiConfigured } from '../config/env.js';
+import { requireAuthIfConfigured } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/security.js';
 import { dataStore } from '../services/dataStore.js';
 import {
   analyzeBillWithGemini,
@@ -10,6 +12,23 @@ import {
 
 const router = express.Router();
 
+const ALLOWED_PROVIDERS = new Set([
+  'LESCO',
+  'FESCO',
+  'IESCO',
+  'MEPCO',
+  'GEPCO',
+  'HESCO',
+  'SEPCO',
+  'PESCO',
+  'QESCO',
+  'K-Electric',
+  'Other',
+]);
+
+const generalLimiter = createRateLimiter({ windowMs: 60_000, max: 120, keyPrefix: 'api' });
+const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 12, keyPrefix: 'ai' });
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -18,10 +37,35 @@ const upload = multer({
     if (allowed.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Only PDF, JPG, and PNG files are supported.'));
+      cb(Object.assign(new Error('Only PDF, JPG, and PNG files are supported.'), { status: 400 }));
     }
   },
 });
+
+function sanitizeProvider(raw) {
+  const value = String(raw || 'LESCO').trim();
+  return ALLOWED_PROVIDERS.has(value) ? value : 'LESCO';
+}
+
+function validateAppliances(rawList) {
+  if (!Array.isArray(rawList)) {
+    throw Object.assign(new Error('appliances must be an array'), { status: 400 });
+  }
+  if (rawList.length > 50) {
+    throw Object.assign(new Error('Maximum 50 appliances allowed'), { status: 400 });
+  }
+  return rawList.map((item, idx) => ({
+    id: String(item.id || `app-${idx}`).slice(0, 64),
+    name: String(item.name || 'Appliance').trim().slice(0, 80),
+    icon: String(item.icon || 'electrical_services').trim().slice(0, 40),
+    qty: Math.min(100, Math.max(0, Number(item.qty) || 0)),
+    watts: Math.min(50000, Math.max(0, Number(item.watts) || 0)),
+    hours: Math.min(24, Math.max(0, Number(item.hours) || 0)),
+    days: Math.min(31, Math.max(0, Number(item.days) || 0)),
+  }));
+}
+
+router.use(generalLimiter);
 
 router.get('/health', (_req, res) => {
   res.json({
@@ -32,9 +76,9 @@ router.get('/health', (_req, res) => {
   });
 });
 
-router.get('/bills', async (_req, res, next) => {
+router.get('/bills', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const bills = await dataStore.listBills();
+    const bills = await dataStore.listBills(req.auth);
     res.json({
       bills,
       demoMode: dataStore.isDemoMode(),
@@ -44,13 +88,13 @@ router.get('/bills', async (_req, res, next) => {
   }
 });
 
-router.get('/bills/:id', async (req, res, next) => {
+router.get('/bills/:id', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const bill = await dataStore.getBillById(req.params.id);
+    const bill = await dataStore.getBillById(req.params.id, req.auth);
     if (!bill) {
       return res.status(404).json({ error: 'Bill not found' });
     }
-    const allBills = await dataStore.listBills();
+    const allBills = await dataStore.listBills(req.auth);
     const index = allBills.findIndex((b) => b.id === bill.id);
     const previousBill = index >= 0 && index + 1 < allBills.length ? allBills[index + 1] : null;
     res.json({ bill, previousBill });
@@ -59,81 +103,94 @@ router.get('/bills/:id', async (req, res, next) => {
   }
 });
 
-router.post('/bills/analyze', upload.single('billFile'), async (req, res, next) => {
-  try {
-    const provider = req.body?.provider || 'LESCO';
-    const useSample = req.body?.useSample === 'true' || !req.file;
-    const allBills = await dataStore.listBills();
-    const previousBill = allBills[0] || null;
+router.post(
+  '/bills/analyze',
+  aiLimiter,
+  requireAuthIfConfigured,
+  upload.single('billFile'),
+  async (req, res, next) => {
+    try {
+      const provider = sanitizeProvider(req.body?.provider);
+      const useSample = req.body?.useSample === 'true' || !req.file;
+      const allBills = await dataStore.listBills(req.auth);
+      const previousBill = allBills[0] || null;
 
-    const analyzed = await analyzeBillWithGemini({
-      fileBuffer: req.file?.buffer,
-      mimeType: req.file?.mimetype,
-      fileName: req.file?.originalname || `${provider}_Dec_2026_Sample.pdf`,
-      provider,
-      previousBill,
-      useSample,
-    });
+      const analyzed = await analyzeBillWithGemini({
+        fileBuffer: req.file?.buffer,
+        mimeType: req.file?.mimetype,
+        fileName: req.file?.originalname || `${provider}_Dec_2026_Sample.pdf`,
+        provider,
+        previousBill,
+        useSample,
+      });
 
-    const savedBill = await dataStore.saveBill(analyzed);
-    res.status(201).json({
-      bill: savedBill,
-      analysisSource: analyzed.analysisSource || 'demo',
-    });
-  } catch (err) {
-    next(err);
+      const savedBill = await dataStore.saveBill(analyzed, req.auth);
+      res.status(201).json({
+        bill: savedBill,
+        analysisSource: analyzed.analysisSource || 'demo',
+      });
+    } catch (err) {
+      next(err);
+    }
   }
-});
+);
 
-router.post('/bills/:id/insights', async (req, res, next) => {
+router.post('/bills/:id/insights', aiLimiter, requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const bill = await dataStore.getBillById(req.params.id);
+    const bill = await dataStore.getBillById(req.params.id, req.auth);
     if (!bill) {
       return res.status(404).json({ error: 'Bill not found' });
     }
-    const allBills = await dataStore.listBills();
+    const allBills = await dataStore.listBills(req.auth);
     const idx = allBills.findIndex((b) => b.id === bill.id);
     const previousBill = idx >= 0 && idx + 1 < allBills.length ? allBills[idx + 1] : null;
 
     const { aiInsights, source } = await refreshInsightsWithGemini({ bill, previousBill });
-    const updated = await dataStore.updateBillInsights(bill.id, aiInsights);
+    const updated = await dataStore.updateBillInsights(bill.id, aiInsights, req.auth);
     res.json({ bill: updated, source });
   } catch (err) {
     next(err);
   }
 });
 
-router.delete('/bills/:id', async (req, res, next) => {
+router.delete('/bills/:id', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    await dataStore.deleteBill(req.params.id);
+    const deleted = await dataStore.deleteBill(req.params.id, req.auth);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Bill not found' });
+    }
     res.json({ ok: true });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/appliances', async (_req, res, next) => {
+router.get('/appliances', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const appliances = await dataStore.getAppliances();
+    const appliances = await dataStore.getAppliances(req.auth);
     res.json({ appliances });
   } catch (err) {
     next(err);
   }
 });
 
-router.put('/appliances', async (req, res, next) => {
+router.put('/appliances', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const appliances = Array.isArray(req.body?.appliances) ? req.body.appliances : [];
-    const saved = await dataStore.saveAppliances(appliances);
+    const appliances = validateAppliances(req.body?.appliances);
+    const saved = await dataStore.saveAppliances(appliances, req.auth);
     res.json({ appliances: saved });
   } catch (err) {
     next(err);
   }
 });
 
-router.post('/calculator/ai-tips', async (req, res, next) => {
+router.post('/calculator/ai-tips', aiLimiter, requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const { appliances = [], totalKwh = 0, estimatedCost = 0 } = req.body || {};
+    const appliances = Array.isArray(req.body?.appliances)
+      ? validateAppliances(req.body.appliances)
+      : [];
+    const totalKwh = Math.max(0, Number(req.body?.totalKwh) || 0);
+    const estimatedCost = Math.max(0, Number(req.body?.estimatedCost) || 0);
     const result = await generateCalculatorTipsWithGemini({
       appliances,
       totalKwh,
@@ -145,9 +202,9 @@ router.post('/calculator/ai-tips', async (req, res, next) => {
   }
 });
 
-router.get('/settings', async (_req, res, next) => {
+router.get('/settings', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const preferences = await dataStore.getPreferences();
+    const preferences = await dataStore.getPreferences(req.auth);
     res.json({
       preferences,
       demoMode: dataStore.isDemoMode(),
@@ -158,9 +215,27 @@ router.get('/settings', async (_req, res, next) => {
   }
 });
 
-router.put('/settings', async (req, res, next) => {
+router.put('/settings', requireAuthIfConfigured, async (req, res, next) => {
   try {
-    const preferences = await dataStore.savePreferences(req.body || {});
+    const body = req.body || {};
+    const sanitized = {};
+    if (body.displayName !== undefined) {
+      sanitized.displayName = String(body.displayName).trim().slice(0, 80);
+    }
+    if (body.city !== undefined) {
+      sanitized.city = String(body.city).trim().slice(0, 60);
+    }
+    if (body.meterRef !== undefined) {
+      sanitized.meterRef = String(body.meterRef).trim().slice(0, 40);
+    }
+    if (body.provider !== undefined) {
+      sanitized.provider = sanitizeProvider(body.provider);
+    }
+    if (body.language === 'en' || body.language === 'ur') {
+      sanitized.language = body.language;
+    }
+
+    const preferences = await dataStore.savePreferences(sanitized, req.auth);
     res.json({ preferences });
   } catch (err) {
     next(err);

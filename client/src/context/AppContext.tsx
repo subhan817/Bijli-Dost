@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { api } from '@/lib/api';
+import { isFrontendSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import type { BillRecord, Language, SystemHealth, UserPreferences } from '@/types/bill';
 
@@ -22,6 +24,13 @@ interface AppContextValue {
   updatePreferences: (prefs: Partial<UserPreferences>) => Promise<void>;
   health: SystemHealth | null;
   showToast: (message: string, variant?: ToastVariant) => void;
+  user: User | null;
+  authEnabled: boolean;
+  authModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 const DEFAULT_PREFS: UserPreferences = {
@@ -42,6 +51,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>('en');
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [user, setUser] = useState<User | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const showToast = useCallback((message: string, variant: ToastVariant = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -51,7 +62,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 3600);
   }, []);
 
-  const refreshBills = async () => {
+  const refreshBills = useCallback(async () => {
+    if (isFrontendSupabaseConfigured && !user) {
+      setBills([]);
+      setLoadingBills(false);
+      return;
+    }
     try {
       setLoadingBills(true);
       const data = await api.listBills();
@@ -61,27 +77,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoadingBills(false);
     }
-  };
+  }, [user]);
 
   useEffect(() => {
-    refreshBills();
     api
       .getHealth()
       .then((h) => setHealth(h))
       .catch((err) => console.error('Health check failed:', err));
-    api
-      .getSettings()
-      .then((s) => {
-        setPreferences(s.preferences);
-        setLanguageState(s.preferences.language || 'en');
-      })
-      .catch((err) => console.error('Settings load failed:', err));
   }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      setUser(data.session?.user || null);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user || null);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    refreshBills();
+    if (!isFrontendSupabaseConfigured || user) {
+      api
+        .getSettings()
+        .then((s) => {
+          setPreferences(s.preferences);
+          setLanguageState(s.preferences.language || 'en');
+        })
+        .catch(() => {});
+    } else {
+      setPreferences(DEFAULT_PREFS);
+    }
+  }, [user, refreshBills]);
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
     setPreferences((prev) => ({ ...prev, language: lang }));
-    api.saveSettings({ language: lang }).catch(() => {});
+    if (!isFrontendSupabaseConfigured || user) {
+      api.saveSettings({ language: lang }).catch(() => {});
+    }
   };
 
   const updatePreferences = async (prefs: Partial<UserPreferences>) => {
@@ -97,6 +133,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBills((prev) => [bill, ...prev.filter((b) => b.id !== bill.id)]);
   };
 
+  const signIn = async (email: string, password: string) => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(error.message);
+    setAuthModalOpen(false);
+    showToast('Signed in successfully.', 'success');
+  };
+
+  const signUp = async (email: string, password: string) => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signUp({ email, password });
+    if (error) throw new Error(error.message);
+    setAuthModalOpen(false);
+    showToast('Account created! Check your email if confirmation is enabled.', 'success');
+  };
+
+  const signOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setBills([]);
+    showToast('Signed out.', 'info');
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -110,6 +169,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatePreferences,
         health,
         showToast,
+        user,
+        authEnabled: isFrontendSupabaseConfigured,
+        authModalOpen,
+        setAuthModalOpen,
+        signIn,
+        signUp,
+        signOut,
       }}
     >
       {children}

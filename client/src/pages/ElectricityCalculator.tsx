@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AppShell } from '@/components/layout/AppShell';
+import { AnimatedNumber } from '@/components/ui/animated-number';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
-import { formatPKR } from '@/lib/utils';
 import type { ApplianceItem } from '@/types/bill';
 
 const DEFAULT_APPLIANCES: ApplianceItem[] = [
@@ -339,16 +339,16 @@ export function ElectricityCalculator() {
               <span className="font-label text-label-sm uppercase tracking-wider text-border-strong">
                 Estimated Monthly Consumption
               </span>
-              <p className="font-headline text-headline-xl-mobile lg:text-headline-xl tabular-nums mt-1">
-                {Math.round(computed.totalKwh).toLocaleString('en-US')} kWh
+              <p className="font-headline text-headline-xl-mobile lg:text-headline-xl mt-1">
+                <AnimatedNumber value={Math.round(computed.totalKwh)} suffix=" kWh" />
               </p>
             </div>
             <div className="pt-4 border-t border-border-strong/30">
               <span className="font-label text-label-sm uppercase tracking-wider text-border-strong">
                 Estimated Energy Cost (Illustrative)
               </span>
-              <p className="font-headline text-headline-lg tabular-nums mt-1">
-                {formatPKR(computed.totalCost)}
+              <p className="font-headline text-headline-lg mt-1">
+                <AnimatedNumber value={computed.totalCost} prefix="Rs. " />
               </p>
             </div>
           </article>
@@ -387,8 +387,8 @@ export function ElectricityCalculator() {
                       tickLine={false}
                       tick={{ fill: '#172033', fontSize: 12 }}
                     />
-                    <Tooltip formatter={(v: number) => [`${v} kWh`, 'Monthly Load']} />
-                    <Bar dataKey="kwh" fill="#3478F6" radius={[0, 4, 4, 0]} barSize={14} />
+                    <Tooltip formatter={(v) => [`${Number(v ?? 0)} kWh`, 'Monthly Load']} />
+                    <Bar dataKey="kwh" fill="#16A36A" radius={[0, 4, 4, 0]} barSize={14} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

@@ -244,13 +244,13 @@ export function LandingPage() {
                         />
                         <Tooltip
                           cursor={{ fill: '#F8FAFC' }}
-                          formatter={(v: number) => [`${v} kWh`, 'Units']}
+                          formatter={(v) => [`${Number(v ?? 0)} kWh`, 'Units']}
                         />
                         <Bar dataKey="kwh" radius={[4, 4, 0, 0]} maxBarSize={32}>
                           {HERO_CHART_DATA.map((entry) => (
                             <Cell
                               key={entry.month}
-                              fill={entry.active ? '#3478F6' : '#EEF4FF'}
+                              fill={entry.active ? '#16A36A' : '#E8F5EE'}
                             />
                           ))}
                         </Bar>

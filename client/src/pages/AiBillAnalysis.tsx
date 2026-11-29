@@ -68,10 +68,10 @@ export function AiBillAnalysis() {
   const total = activeBill.totalPayable || elecVal + fpaVal + taxVal + leviesAndOther || 1;
 
   const pieData = [
-    { name: 'Electricity', value: elecVal, color: '#101B35' },
-    { name: 'Taxes', value: taxVal, color: '#3478F6' },
-    { name: 'FPA', value: fpaVal, color: '#E9A23B' },
-    { name: 'Levies & Other', value: leviesAndOther, color: '#16A36A' },
+    { name: 'Electricity', value: elecVal, color: '#102A43' },
+    { name: 'Taxes', value: taxVal, color: '#16A36A' },
+    { name: 'FPA', value: fpaVal, color: '#F4B740' },
+    { name: 'Levies & Other', value: leviesAndOther, color: '#64748B' },
   ];
 
   const pct = (v: number) => `${((v / total) * 100).toFixed(1)}%`;
@@ -315,7 +315,7 @@ export function AiBillAnalysis() {
                     <Cell key={entry.name} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(value: number) => formatPKR(value)} />
+                <Tooltip formatter={(value) => formatPKR(Number(value ?? 0))} />
               </PieChart>
             </ResponsiveContainer>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">

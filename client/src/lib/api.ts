@@ -1,0 +1,82 @@
+import type { ApplianceItem, BillRecord, SystemHealth, UserPreferences } from '@/types/bill';
+
+const API_BASE = '/api';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, init);
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.error) message = body.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getHealth: () => request<SystemHealth>('/health'),
+
+  listBills: () => request<{ bills: BillRecord[]; demoMode: boolean }>('/bills'),
+
+  getBill: (id: string) =>
+    request<{ bill: BillRecord; previousBill: BillRecord | null }>(`/bills/${encodeURIComponent(id)}`),
+
+  analyzeBill: async (params: { file?: File | null; provider: string; useSample?: boolean }) => {
+    const formData = new FormData();
+    formData.append('provider', params.provider);
+    if (params.useSample || !params.file) {
+      formData.append('useSample', 'true');
+    } else {
+      formData.append('billFile', params.file);
+    }
+
+    return request<{ bill: BillRecord; analysisSource: string; aiWarning?: string }>('/bills/analyze', {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
+  refreshBillInsights: (id: string) =>
+    request<{ bill: BillRecord; source: string }>(`/bills/${encodeURIComponent(id)}/insights`, {
+      method: 'POST',
+    }),
+
+  deleteBill: (id: string) =>
+    request<{ ok: boolean }>(`/bills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  getAppliances: () => request<{ appliances: ApplianceItem[] }>('/appliances'),
+
+  saveAppliances: (appliances: ApplianceItem[]) =>
+    request<{ appliances: ApplianceItem[] }>('/appliances', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appliances }),
+    }),
+
+  getCalculatorTips: (payload: {
+    appliances: ApplianceItem[];
+    totalKwh: number;
+    estimatedCost: number;
+  }) =>
+    request<{ tips: string[]; source: string }>('/calculator/ai-tips', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getSettings: () =>
+    request<{ preferences: UserPreferences; demoMode: boolean; aiConfigured: boolean }>('/settings'),
+
+  saveSettings: (prefs: Partial<UserPreferences>) =>
+    request<{ preferences: UserPreferences }>('/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(prefs),
+    }),
+};

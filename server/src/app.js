@@ -15,19 +15,37 @@ const app = express();
 app.disable('x-powered-by');
 app.use(securityHeaders);
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow same-origin / server-to-server requests without an Origin header
-      if (!origin) return callback(null, true);
-      if (env.allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error('Origin not allowed by CORS policy'));
-    },
-    credentials: true,
-  })
-);
+const corsMiddleware = cors((req, callback) => {
+  const origin = req.headers.origin ? req.headers.origin.replace(/\/+$/, '') : '';
+  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  const sameOriginCandidates = forwardedHost
+    ? [`https://${forwardedHost}`, `http://${forwardedHost}`]
+    : [];
+
+  const isAllowed =
+    !origin ||
+    env.allowedOrigins.includes(origin) ||
+    sameOriginCandidates.includes(origin);
+
+  if (isAllowed) {
+    return callback(null, {
+      origin: true,
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+      optionsSuccessStatus: 204,
+    });
+  }
+
+  return callback(
+    Object.assign(new Error('Origin not allowed by CORS policy'), { status: 403 })
+  );
+});
+
+app.use(corsMiddleware);
+app.options('/{*splat}', corsMiddleware);
 app.use(express.json({ limit: '2mb' }));
 
 app.use('/api', apiRouter);

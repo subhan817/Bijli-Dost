@@ -16,12 +16,25 @@ export function createUserSupabaseClient(accessToken) {
 }
 
 /**
+ * Reads the random per-browser ID that keeps each demo visitor's data separate.
+ */
+function getDemoSessionId(req) {
+  const id = String(req.headers['x-demo-session'] || '');
+  return /^[A-Za-z0-9-]{16,64}$/.test(id) ? id : null;
+}
+
+/**
  * Extracts and verifies the Supabase JWT when Supabase is configured.
  * In Demo Mode (no Supabase credentials), attaches demo user context cleanly.
  */
 export async function requireAuthIfConfigured(req, res, next) {
   if (!isSupabaseConfigured()) {
-    req.auth = { isDemo: true, user: null, supabase: null };
+    req.auth = {
+      isDemo: true,
+      demoSessionId: getDemoSessionId(req),
+      user: null,
+      supabase: null,
+    };
     return next();
   }
 

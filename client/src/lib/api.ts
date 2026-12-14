@@ -3,8 +3,31 @@ import type { ApplianceItem, BillRecord, SystemHealth, UserPreferences } from '@
 
 const API_BASE = '/api';
 
+const DEMO_SESSION_KEY = 'bijli-dost-demo-session';
+let demoSessionId: string | null = null;
+
+/** Random ID that keeps this browser's demo data separate from other visitors. */
+function getDemoSessionId(): string {
+  if (demoSessionId) return demoSessionId;
+  try {
+    demoSessionId = localStorage.getItem(DEMO_SESSION_KEY);
+  } catch {
+    // storage may be blocked; fall back to an in-memory ID
+  }
+  if (!demoSessionId) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    demoSessionId = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    try {
+      localStorage.setItem(DEMO_SESSION_KEY, demoSessionId);
+    } catch {
+      // ignore blocked storage
+    }
+  }
+  return demoSessionId;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  if (!supabase) return {};
+  if (!supabase) return { 'X-Demo-Session': getDemoSessionId() };
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   return token ? { Authorization: `Bearer ${token}` } : {};

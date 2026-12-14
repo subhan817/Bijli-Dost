@@ -194,7 +194,7 @@ export async function analyzeBillWithGemini({
   }
 
   const prevContext = previousBill
-    ? `Previous bill reference: ${previousBill.billingMonth}, ${previousBill.unitsConsumed} kWh, Rs. ${previousBill.totalPayable}, FPA Rs. ${previousBill.charges?.fuelPriceAdjustment || 0}.`
+    ? `Previous bill reference: ${previousBill.billingMonth}, ${previousBill.unitsConsumed ?? 'unknown'} kWh, Rs. ${previousBill.totalPayable ?? 'unknown'}, FPA Rs. ${previousBill.charges?.fuelPriceAdjustment || 0}.`
     : 'No previous bill available for comparison.';
 
   const systemPrompt = `You are Bijli Dost, an expert Pakistani household electricity bill analyzer familiar with LESCO, FESCO, IESCO, MEPCO, GEPCO, HESCO, SEPCO, PESCO, QESCO, and K-Electric bills.
@@ -244,8 +244,8 @@ Selected provider hint: ${provider}. ${prevContext}`;
       consumerRef: parsed.consumerRef || 'Not detected',
       previousReading: parsed.previousReading ?? null,
       currentReading: parsed.currentReading ?? null,
-      unitsConsumed: parsed.unitsConsumed ?? 0,
-      totalPayable: parsed.totalPayable ?? 0,
+      unitsConsumed: parsed.unitsConsumed ?? null,
+      totalPayable: parsed.totalPayable ?? null,
       daysRemaining: 15,
       sourceFileName: fileName || 'Uploaded_Bill.pdf',
       status: parsed.status === 'Attention' ? 'Attention' : 'Analyzed',
@@ -285,9 +285,9 @@ export async function refreshInsightsWithGemini({ bill, previousBill }) {
   }
 
   const prompt = `You are Bijli Dost, a Pakistani household electricity advisor.
-Current Bill: ${bill.provider}, ${bill.billingMonth}, ${bill.unitsConsumed} kWh, Total Rs. ${bill.totalPayable}.
+Current Bill: ${bill.provider}, ${bill.billingMonth}, ${bill.unitsConsumed ?? 'unknown'} kWh, Total Rs. ${bill.totalPayable ?? 'unknown'}.
 Breakdown: Electricity Rs. ${bill.charges.electricityCharges ?? 'N/A'}, FPA Rs. ${bill.charges.fuelPriceAdjustment ?? 'N/A'}, Taxes Rs. ${bill.charges.taxes ?? 'N/A'}, Gov Levies Rs. ${bill.charges.governmentLevies ?? 'N/A'}, Other Rs. ${bill.charges.otherCharges ?? 'N/A'}.
-Previous Bill: ${previousBill ? `${previousBill.billingMonth}, ${previousBill.unitsConsumed} kWh, Rs. ${previousBill.totalPayable}` : 'N/A'}.
+Previous Bill: ${previousBill ? `${previousBill.billingMonth}, ${previousBill.unitsConsumed ?? 'unknown'} kWh, Rs. ${previousBill.totalPayable ?? 'unknown'}` : 'N/A'}.
 Do not invent tariffs or claim fraud without evidence. Generate concise, actionable, plain-language insights in both English (en) and natural Urdu (ur).`;
 
   try {

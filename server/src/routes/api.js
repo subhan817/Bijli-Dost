@@ -31,7 +31,8 @@ const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 12, keyPrefix: 'ai'
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
+  // Vercel rejects request bodies above 4.5 MB, so stay safely below that.
+  limits: { fileSize: 4 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg'];
     if (allowed.includes(file.mimetype)) {
@@ -54,14 +55,22 @@ function validateAppliances(rawList) {
   if (rawList.length > 50) {
     throw Object.assign(new Error('Maximum 50 appliances allowed'), { status: 400 });
   }
+  const usedIds = new Set();
+  const uniqueId = (rawId, idx) => {
+    const base = String(rawId || `app-${idx}`).replace(/[^\w-]/g, '_').slice(0, 56);
+    const id = usedIds.has(base) ? `${base}-${idx}` : base;
+    usedIds.add(id);
+    return id;
+  };
+  // qty and days are integer columns in the database
   return rawList.map((item, idx) => ({
-    id: String(item.id || `app-${idx}`).slice(0, 64),
-    name: String(item.name || 'Appliance').trim().slice(0, 80),
-    icon: String(item.icon || 'electrical_services').trim().slice(0, 40),
-    qty: Math.min(100, Math.max(0, Number(item.qty) || 0)),
-    watts: Math.min(50000, Math.max(0, Number(item.watts) || 0)),
-    hours: Math.min(24, Math.max(0, Number(item.hours) || 0)),
-    days: Math.min(31, Math.max(0, Number(item.days) || 0)),
+    id: uniqueId(item?.id, idx),
+    name: String(item?.name || 'Appliance').trim().slice(0, 80),
+    icon: String(item?.icon || 'electrical_services').trim().slice(0, 40),
+    qty: Math.min(100, Math.max(0, Math.round(Number(item?.qty)) || 0)),
+    watts: Math.min(50000, Math.max(0, Number(item?.watts) || 0)),
+    hours: Math.min(24, Math.max(0, Number(item?.hours) || 0)),
+    days: Math.min(31, Math.max(0, Math.round(Number(item?.days)) || 0)),
   }));
 }
 

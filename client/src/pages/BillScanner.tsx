@@ -48,8 +48,8 @@ export function BillScanner() {
       setErrorMsg('Please upload a PDF, JPG, or PNG file.');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setErrorMsg('Maximum file size is 10 MB.');
+    if (file.size > 4 * 1024 * 1024) {
+      setErrorMsg('Maximum file size is 4 MB.');
       return;
     }
     setSelectedFile(file);
@@ -180,7 +180,7 @@ export function BillScanner() {
                 Drag and drop your bill here
               </p>
               <p className="font-body text-body-sm text-text-secondary mt-1">
-                Upload PDF, JPG or PNG • Maximum file size: 10 MB
+                Upload PDF, JPG or PNG • Maximum file size: 4 MB
               </p>
             </div>
             <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">

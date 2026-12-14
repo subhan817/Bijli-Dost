@@ -5,9 +5,43 @@ import {
   DEMO_PREFERENCES,
 } from '../data/demoSeed.js';
 
-let demoBills = structuredClone(DEMO_BILLS);
-let demoAppliances = structuredClone(DEMO_APPLIANCES);
-let demoPreferences = structuredClone(DEMO_PREFERENCES);
+const MAX_DEMO_SESSIONS = 500;
+const demoSessions = new Map();
+
+function createDemoState() {
+  return {
+    bills: structuredClone(DEMO_BILLS),
+    appliances: structuredClone(DEMO_APPLIANCES),
+    preferences: structuredClone(DEMO_PREFERENCES),
+  };
+}
+
+/**
+ * Returns the demo data belonging to one visitor. Requests without a session ID
+ * get a throwaway copy, so nothing is ever shared between visitors.
+ */
+function getDemoState(auth) {
+  const id = auth?.demoSessionId;
+  if (!id) return createDemoState();
+
+  const state = demoSessions.get(id) || createDemoState();
+  // Re-insert so the Map stays ordered from least to most recently used
+  demoSessions.delete(id);
+  demoSessions.set(id, state);
+  if (demoSessions.size > MAX_DEMO_SESSIONS) {
+    demoSessions.delete(demoSessions.keys().next().value);
+  }
+  return state;
+}
+
+const EMPTY_INSIGHTS = {
+  consumptionSummary: 'No analysis is saved for this bill yet.',
+  consumptionFootnote: '',
+  billingObservation: 'No analysis is saved for this bill yet.',
+  billingFootnote: '',
+  savingRecommendation: 'No analysis is saved for this bill yet.',
+  dashboardBanner: 'No analysis is saved for this bill yet.',
+};
 
 function mapBillFromDb(row, analysisRow) {
   return {
@@ -21,8 +55,8 @@ function mapBillFromDb(row, analysisRow) {
     consumerRef: row.reference_number || 'Not detected',
     previousReading: row.previous_reading ?? null,
     currentReading: row.current_reading ?? null,
-    unitsConsumed: row.units_consumed ?? 0,
-    totalPayable: row.total_payable ?? 0,
+    unitsConsumed: row.units_consumed ?? null,
+    totalPayable: row.total_payable ?? null,
     status: row.status || 'Analyzed',
     uncertainFields: Array.isArray(row.uncertain_fields) ? row.uncertain_fields : [],
     analysisSource: analysisRow?.analysis_source || 'gemini',
@@ -37,8 +71,8 @@ function mapBillFromDb(row, analysisRow) {
     },
     slabTransition: analysisRow?.slab_transition || 'Residential Tariff Slab',
     aiInsights: {
-      en: analysisRow?.insights_en || DEMO_BILLS[0].aiInsights.en,
-      ur: analysisRow?.insights_ur || DEMO_BILLS[0].aiInsights.ur,
+      en: analysisRow?.insights_en || EMPTY_INSIGHTS,
+      ur: analysisRow?.insights_ur || EMPTY_INSIGHTS,
     },
     createdAt: row.created_at,
   };
@@ -51,7 +85,7 @@ export const dataStore = {
 
   async listBills(auth) {
     if (!auth || auth.isDemo) {
-      return [...demoBills].sort(
+      return [...getDemoState(auth).bills].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
     }
@@ -73,7 +107,7 @@ export const dataStore = {
 
   async getBillById(id, auth) {
     if (!auth || auth.isDemo) {
-      return demoBills.find((b) => b.id === id) || null;
+      return getDemoState(auth).bills.find((b) => b.id === id) || null;
     }
 
     const { data, error } = await auth.supabase
@@ -102,7 +136,8 @@ export const dataStore = {
           'New',
         createdAt: bill.createdAt || new Date().toISOString(),
       };
-      demoBills = [newBill, ...demoBills.filter((b) => b.id !== newBill.id)];
+      const state = getDemoState(auth);
+      state.bills = [newBill, ...state.bills.filter((b) => b.id !== newBill.id)];
       return newBill;
     }
 
@@ -157,10 +192,11 @@ export const dataStore = {
 
   async updateBillInsights(id, aiInsights, auth) {
     if (!auth || auth.isDemo) {
-      const idx = demoBills.findIndex((b) => b.id === id);
+      const { bills } = getDemoState(auth);
+      const idx = bills.findIndex((b) => b.id === id);
       if (idx === -1) return null;
-      demoBills[idx] = { ...demoBills[idx], aiInsights };
-      return demoBills[idx];
+      bills[idx] = { ...bills[idx], aiInsights };
+      return bills[idx];
     }
 
     const { error } = await auth.supabase
@@ -181,9 +217,10 @@ export const dataStore = {
 
   async deleteBill(id, auth) {
     if (!auth || auth.isDemo) {
-      const before = demoBills.length;
-      demoBills = demoBills.filter((b) => b.id !== id);
-      return demoBills.length < before;
+      const state = getDemoState(auth);
+      const before = state.bills.length;
+      state.bills = state.bills.filter((b) => b.id !== id);
+      return state.bills.length < before;
     }
 
     const { error } = await auth.supabase
@@ -200,7 +237,7 @@ export const dataStore = {
 
   async getAppliances(auth) {
     if (!auth || auth.isDemo) {
-      return demoAppliances;
+      return getDemoState(auth).appliances;
     }
 
     const { data, error } = await auth.supabase
@@ -230,22 +267,12 @@ export const dataStore = {
 
   async saveAppliances(appliances, auth) {
     if (!auth || auth.isDemo) {
-      demoAppliances = appliances;
-      return demoAppliances;
+      getDemoState(auth).appliances = appliances;
+      return appliances;
     }
 
-    // Replace current user's appliance list cleanly so deletions persist too
-    const { error: delError } = await auth.supabase
-      .from('appliance_calculations')
-      .delete()
-      .eq('user_id', auth.user.id);
-
-    if (delError) {
-      throw new Error(`Database error syncing appliances: ${delError.message}`);
-    }
-
-    if (appliances.length === 0) return [];
-
+    // Save the new list first and only then remove stale rows, so a failed save
+    // can never wipe the user's existing appliances.
     const rows = appliances.map((app) => ({
       user_id: auth.user.id,
       id: app.id,
@@ -258,12 +285,38 @@ export const dataStore = {
       updated_at: new Date().toISOString(),
     }));
 
-    const { error: insError } = await auth.supabase
-      .from('appliance_calculations')
-      .insert(rows);
+    if (rows.length > 0) {
+      const { error: saveError } = await auth.supabase
+        .from('appliance_calculations')
+        .upsert(rows, { onConflict: 'user_id,id' });
 
-    if (insError) {
-      throw new Error(`Database error saving appliances: ${insError.message}`);
+      if (saveError) {
+        throw new Error(`Database error saving appliances: ${saveError.message}`);
+      }
+    }
+
+    const { data: existing, error: listError } = await auth.supabase
+      .from('appliance_calculations')
+      .select('id')
+      .eq('user_id', auth.user.id);
+
+    if (listError) {
+      throw new Error(`Database error syncing appliances: ${listError.message}`);
+    }
+
+    const keep = new Set(appliances.map((app) => app.id));
+    const staleIds = (existing || []).map((row) => row.id).filter((id) => !keep.has(id));
+
+    if (staleIds.length > 0) {
+      const { error: delError } = await auth.supabase
+        .from('appliance_calculations')
+        .delete()
+        .eq('user_id', auth.user.id)
+        .in('id', staleIds);
+
+      if (delError) {
+        throw new Error(`Database error syncing appliances: ${delError.message}`);
+      }
     }
 
     return appliances;
@@ -271,7 +324,7 @@ export const dataStore = {
 
   async getPreferences(auth) {
     if (!auth || auth.isDemo) {
-      return demoPreferences;
+      return getDemoState(auth).preferences;
     }
 
     const { data, error } = await auth.supabase
@@ -307,8 +360,9 @@ export const dataStore = {
 
   async savePreferences(prefs, auth) {
     if (!auth || auth.isDemo) {
-      demoPreferences = { ...demoPreferences, ...prefs };
-      return demoPreferences;
+      const state = getDemoState(auth);
+      state.preferences = { ...state.preferences, ...prefs };
+      return state.preferences;
     }
 
     const current = await this.getPreferences(auth);

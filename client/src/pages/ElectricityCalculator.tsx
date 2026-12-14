@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AppShell } from '@/components/layout/AppShell';
 import { AnimatedNumber } from '@/components/ui/animated-number';
@@ -22,7 +22,8 @@ const DEFAULT_APPLIANCES: ApplianceItem[] = [
 ];
 
 export function ElectricityCalculator() {
-  const { showToast } = useApp();
+  const { showToast, user, authEnabled } = useApp();
+  const canSave = !authEnabled || Boolean(user);
   const [appliances, setAppliances] = useState<ApplianceItem[]>(DEFAULT_APPLIANCES);
   const [aiTips, setAiTips] = useState<string[]>([]);
   const [loadingTips, setLoadingTips] = useState(false);
@@ -38,13 +39,45 @@ export function ElectricityCalculator() {
       .catch(() => {});
   }, []);
 
-  const updateField = (idx: number, field: 'qty' | 'watts' | 'hours' | 'days', raw: string) => {
-    const num = Math.max(0, parseFloat(raw) || 0);
-    setAppliances((prev) => {
-      const next = prev.map((item, i) => (i === idx ? { ...item, [field]: num } : item));
-      api.saveAppliances(next).catch(() => {});
-      return next;
+  const pendingSave = useRef<ApplianceItem[] | null>(null);
+  const saveTimer = useRef<number | undefined>(undefined);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+
+  // Saves run one at a time, always with the latest list
+  const flushSave = useCallback(() => {
+    window.clearTimeout(saveTimer.current);
+    saveQueue.current = saveQueue.current.then(async () => {
+      const list = pendingSave.current;
+      if (!list) return;
+      pendingSave.current = null;
+      try {
+        await api.saveAppliances(list);
+      } catch (err) {
+        console.error('Failed to save appliances:', err);
+        showToast('Your appliance changes could not be saved.', 'error');
+      }
     });
+  }, [showToast]);
+
+  // Wait for a pause in typing instead of saving on every keystroke
+  const applyAppliances = (next: ApplianceItem[]) => {
+    setAppliances(next);
+    if (!canSave) return;
+    pendingSave.current = next;
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(flushSave, 600);
+  };
+
+  // Don't lose the last edit when leaving the page
+  useEffect(() => flushSave, [flushSave]);
+
+  const updateField = (idx: number, field: 'qty' | 'watts' | 'hours' | 'days', raw: string) => {
+    const limits = { qty: 100, watts: 50000, hours: 24, days: 31 };
+    let num = Math.min(limits[field], Math.max(0, parseFloat(raw) || 0));
+    if (field === 'qty' || field === 'days') num = Math.round(num);
+    applyAppliances(
+      appliances.map((item, i) => (i === idx ? { ...item, [field]: num } : item))
+    );
   };
 
   const handleAddAppliance = (e: React.FormEvent) => {
@@ -61,22 +94,19 @@ export function ElectricityCalculator() {
       days: 30,
     };
     const next = [...appliances, item];
-    setAppliances(next);
-    api.saveAppliances(next).catch(() => {});
+    applyAppliances(next);
     setNewName('');
     showToast(`Added "${trimmed}" to calculator.`, 'success');
   };
 
   const handleRemoveAppliance = (id: string) => {
     const next = appliances.filter((a) => a.id !== id);
-    setAppliances(next);
-    api.saveAppliances(next).catch(() => {});
+    applyAppliances(next);
   };
 
   const resetDefaults = () => {
-    setAppliances(DEFAULT_APPLIANCES);
+    applyAppliances(DEFAULT_APPLIANCES);
     setAiTips([]);
-    api.saveAppliances(DEFAULT_APPLIANCES).catch(() => {});
     showToast('Appliances reset to household defaults.', 'info');
   };
 

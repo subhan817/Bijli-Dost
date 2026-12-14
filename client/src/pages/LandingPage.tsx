@@ -482,7 +482,7 @@ export function LandingPage() {
                   </span>
                 </summary>
                 <p className="mt-2 font-body text-body-md text-text-secondary">
-                  You can upload PDF e-bills downloaded from your DISCO portal, or clear JPG/PNG photos taken with your phone camera (up to 10 MB).
+                  You can upload PDF e-bills downloaded from your DISCO portal, or clear JPG/PNG photos taken with your phone camera (up to 4 MB).
                 </p>
               </details>
 

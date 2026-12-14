@@ -20,7 +20,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
-import { cn, formatKwh, formatPKR } from '@/lib/utils';
+import { cn, formatKwh, formatPKR, getChange, getDaysUntil } from '@/lib/utils';
 import type { ApplianceItem } from '@/types/bill';
 
 type RangeFilter = '3M' | '6M' | 'ALL';
@@ -53,21 +53,23 @@ export function MainDashboard() {
       isCurrent: idx === arr.length - 1,
     }));
 
+  const amounts = chartData.map((d) => d.amount).filter((a): a is number => a !== null);
   const avgBill =
-    chartData.length > 0
-      ? Math.round(chartData.reduce((acc, item) => acc + item.amount, 0) / chartData.length)
-      : 19210;
+    amounts.length > 0 ? amounts.reduce((acc, a) => acc + a, 0) / amounts.length : null;
 
-  const billDiff =
-    currentBill && previousBill ? currentBill.totalPayable - previousBill.totalPayable : 2050;
-  const billPct =
-    currentBill && previousBill && previousBill.totalPayable > 0
-      ? (((currentBill.totalPayable - previousBill.totalPayable) / previousBill.totalPayable) * 100).toFixed(1)
-      : '12.5';
-  const unitPct =
-    currentBill && previousBill && previousBill.unitsConsumed > 0
-      ? (((currentBill.unitsConsumed - previousBill.unitsConsumed) / previousBill.unitsConsumed) * 100).toFixed(1)
-      : '19.6';
+  const billChange = getChange(currentBill?.totalPayable, previousBill?.totalPayable);
+  const unitChange = getChange(currentBill?.unitsConsumed, previousBill?.unitsConsumed);
+  const noComparison = currentBill ? 'No previous bill to compare' : 'Analyze a bill to get started';
+  const missingValue = currentBill ? 'Not detected' : '—';
+  const daysLeft = getDaysUntil(currentBill?.dueDate);
+  const dueLabel =
+    daysLeft === null
+      ? null
+      : daysLeft < 0
+        ? 'Due date passed'
+        : daysLeft === 0
+          ? 'Due today'
+          : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} remaining`;
 
   const applianceStats = appliances
     .map((a) => ({
@@ -171,14 +173,22 @@ export function MainDashboard() {
                 </header>
                 <div>
                   <p className="font-headline text-headline-lg text-text-primary">
-                    <AnimatedNumber value={currentBill?.totalPayable || 18450} prefix="Rs. " />
+                    {typeof currentBill?.totalPayable === 'number' ? (
+                      <AnimatedNumber value={currentBill.totalPayable} prefix="Rs. " />
+                    ) : (
+                      missingValue
+                    )}
                   </p>
                   <p
                     className={`font-body text-body-sm tabular-nums mt-1 ${
-                      Number(billPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
+                      !billChange
+                        ? 'text-text-secondary'
+                        : billChange.diff >= 0
+                          ? 'text-on-danger-soft'
+                          : 'text-on-success-soft'
                     }`}
                   >
-                    {Number(billPct) >= 0 ? `+${billPct}%` : `${billPct}%`} vs previous month
+                    {billChange ? `${billChange.pct} vs previous month` : noComparison}
                   </p>
                 </div>
               </Card>
@@ -197,14 +207,22 @@ export function MainDashboard() {
                 </header>
                 <div>
                   <p className="font-headline text-headline-lg text-text-primary">
-                    <AnimatedNumber value={currentBill?.unitsConsumed || 342} suffix=" kWh" />
+                    {typeof currentBill?.unitsConsumed === 'number' ? (
+                      <AnimatedNumber value={currentBill.unitsConsumed} suffix=" kWh" />
+                    ) : (
+                      missingValue
+                    )}
                   </p>
                   <p
                     className={`font-body text-body-sm tabular-nums mt-1 ${
-                      Number(unitPct) >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
+                      !unitChange
+                        ? 'text-text-secondary'
+                        : unitChange.diff >= 0
+                          ? 'text-on-danger-soft'
+                          : 'text-on-success-soft'
                     }`}
                   >
-                    {Number(unitPct) >= 0 ? `+${unitPct}%` : `${unitPct}%`} vs previous month
+                    {unitChange ? `${unitChange.pct} vs previous month` : noComparison}
                   </p>
                 </div>
               </Card>
@@ -223,7 +241,7 @@ export function MainDashboard() {
                 </header>
                 <div>
                   <p className="font-headline text-headline-lg text-text-primary">
-                    <AnimatedNumber value={estimatedMonthlyBill || 32344} prefix="Rs. " />
+                    <AnimatedNumber value={estimatedMonthlyBill} prefix="Rs. " />
                   </p>
                   <p className="font-body text-body-sm text-text-secondary tabular-nums mt-1">
                     Based on {Math.round(estimatedMonthlyKwh)} kWh appliance profile
@@ -241,11 +259,12 @@ export function MainDashboard() {
               </header>
               <div>
                 <p className="font-headline text-title-lg text-text-primary tabular-nums whitespace-nowrap">
-                  {currentBill?.dueDate || '15 December 2026'}
+                  {currentBill?.dueDate || '—'}
                 </p>
                 <p className="font-body text-body-sm text-on-warning-soft mt-1">
-                  {currentBill?.daysRemaining ?? 17} days remaining • Prev:{' '}
-                  {previousBill ? formatPKR(previousBill.totalPayable) : 'Rs. 16,400'}
+                  {[dueLabel, previousBill && `Prev: ${formatPKR(previousBill.totalPayable)}`]
+                    .filter(Boolean)
+                    .join(' • ') || (currentBill ? 'Check your bill' : 'No bills yet')}
                 </p>
               </div>
             </Card>
@@ -321,7 +340,7 @@ export function MainDashboard() {
               </p>
             </div>
             <Badge variant="info" className="tabular-nums">
-              Avg: {formatPKR(avgBill)}
+              Avg: {avgBill === null ? '—' : formatPKR(avgBill)}
             </Badge>
           </header>
 
@@ -362,9 +381,11 @@ export function MainDashboard() {
               Current vs previous month
             </span>
             <span className="font-label text-label-md text-text-primary tabular-nums">
-              {currentBill ? formatPKR(currentBill.totalPayable) : 'Rs. 18,450'} vs{' '}
-              {previousBill ? formatPKR(previousBill.totalPayable) : 'Rs. 16,400'} (
-              {billDiff >= 0 ? `+${formatPKR(billDiff)}` : formatPKR(billDiff)})
+              {billChange
+                ? `${formatPKR(currentBill.totalPayable)} vs ${formatPKR(previousBill.totalPayable)} (${
+                    billChange.diff >= 0 ? '+' : ''
+                  }${formatPKR(billChange.diff)})`
+                : noComparison}
             </span>
           </div>
         </Card>
@@ -385,9 +406,11 @@ export function MainDashboard() {
                   Why Your Bill Changed
                 </h2>
               </div>
-              <Badge variant={currentBill?.status === 'Attention' ? 'warning' : 'success'} dot>
-                {currentBill?.status === 'Attention' ? 'Attention required' : 'On track'}
-              </Badge>
+              {currentBill && (
+                <Badge variant={currentBill.status === 'Attention' ? 'warning' : 'success'} dot>
+                  {currentBill.status === 'Attention' ? 'Attention required' : 'On track'}
+                </Badge>
+              )}
             </header>
 
             <p
@@ -395,13 +418,15 @@ export function MainDashboard() {
               dir={language === 'ur' ? 'rtl' : 'ltr'}
             >
               {currentBill?.aiInsights?.[language]?.dashboardBanner ||
-                'Your electricity consumption increased by 19.6% this month. Review your AC usage and other high-consumption appliances.'}
+                (language === 'ur'
+                  ? 'اپنے بجلی کے استعمال کا تجزیہ دیکھنے کے لیے بل اپ لوڈ کریں۔'
+                  : 'Upload a bill to see what is driving your electricity costs.')}
             </p>
 
             <div className="bg-surface-subtle border border-border-hairline rounded p-3 flex items-center justify-between gap-3">
               <span className="font-body text-body-sm text-text-secondary">Slab Crossing Impact</span>
               <span className="font-label text-label-md text-text-primary tabular-nums">
-                {currentBill?.slabTransition || '201–300 → 301–400 kWh'}
+                {currentBill?.slabTransition || '—'}
               </span>
             </div>
 
@@ -462,6 +487,11 @@ export function MainDashboard() {
           </header>
 
           <div className="divide-y divide-border-hairline border-t border-border-hairline">
+            {!loadingBills && recentBills.length === 0 && (
+              <p className="py-6 text-center font-body text-body-sm text-text-secondary">
+                No bills yet. Analyze your first bill to see it here.
+              </p>
+            )}
             {recentBills.map((bill) => (
               <Link
                 key={bill.id}

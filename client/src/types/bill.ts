@@ -28,8 +28,8 @@ export interface BillRecord {
   consumerRef: string;
   previousReading: number | null;
   currentReading: number | null;
-  unitsConsumed: number;
-  totalPayable: number;
+  unitsConsumed: number | null;
+  totalPayable: number | null;
   status: 'Analyzed' | 'Attention';
   analysisSource?: 'gemini' | 'demo';
   isDemoSample?: boolean;

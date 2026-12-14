@@ -34,7 +34,7 @@ const corsMiddleware = cors((req, callback) => {
       origin: true,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Demo-Session'],
       optionsSuccessStatus: 204,
     });
   }
@@ -64,7 +64,7 @@ app.use((err, _req, res, _next) => {
   const status = err.status || (err.name === 'MulterError' ? 400 : 500);
   const message =
     err.code === 'LIMIT_FILE_SIZE'
-      ? 'File exceeds the 10 MB maximum size limit.'
+      ? 'File exceeds the 4 MB maximum size limit.'
       : err.message || 'An unexpected server error occurred.';
   res.status(status).json({ error: message });
 });

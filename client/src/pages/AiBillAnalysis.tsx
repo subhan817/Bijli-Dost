@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
-import { cn, formatKwh, formatPKR } from '@/lib/utils';
+import { cn, formatKwh, formatPKR, getChange } from '@/lib/utils';
 import type { BillRecord } from '@/types/bill';
 
 function displayNullablePKR(val: number | null | undefined) {
@@ -79,16 +79,23 @@ export function AiBillAnalysis() {
   const copy = activeBill.aiInsights[language] || activeBill.aiInsights.en;
   const isUr = language === 'ur';
 
-  const prevUnits = previousBill?.unitsConsumed || 286;
-  const prevTotal = previousBill?.totalPayable || 16400;
-  const unitDiff = activeBill.unitsConsumed - prevUnits;
-  const unitPct = prevUnits > 0 ? ((unitDiff / prevUnits) * 100).toFixed(1) : '0.0';
-  const totalDiff = activeBill.totalPayable - prevTotal;
-  const totalPct = prevTotal > 0 ? ((totalDiff / prevTotal) * 100).toFixed(1) : '0.0';
+  const unitChange = getChange(activeBill.unitsConsumed, previousBill?.unitsConsumed);
+  const totalChange = getChange(activeBill.totalPayable, previousBill?.totalPayable);
 
-  const currRate = activeBill.unitsConsumed > 0 ? activeBill.totalPayable / activeBill.unitsConsumed : 0;
-  const prevRate = prevUnits > 0 ? prevTotal / prevUnits : 0;
-  const ratePct = prevRate > 0 ? (((currRate - prevRate) / prevRate) * 100).toFixed(1) : '0.0';
+  const getRate = (b: BillRecord | null) =>
+    b && b.unitsConsumed && b.totalPayable !== null ? b.totalPayable / b.unitsConsumed : null;
+  const formatRate = (rate: number | null) =>
+    rate === null ? 'Not available' : `Rs. ${rate.toFixed(2)}`;
+  const currRate = getRate(activeBill);
+  const prevRate = getRate(previousBill);
+  const rateChange = getChange(currRate, prevRate);
+
+  const changeColor = (change: { diff: number } | null) =>
+    !change
+      ? 'text-text-secondary'
+      : change.diff > 0
+        ? 'text-on-danger-soft'
+        : 'text-on-success-soft';
 
   const uncertainFields = activeBill.uncertainFields || [];
 
@@ -124,7 +131,7 @@ export function AiBillAnalysis() {
       `Due Date: ${activeBill.dueDate}`,
       `Previous Reading: ${activeBill.previousReading ?? 'Not detected'}`,
       `Current Reading: ${activeBill.currentReading ?? 'Not detected'}`,
-      `Units Consumed: ${activeBill.unitsConsumed} kWh`,
+      `Units Consumed: ${formatKwh(activeBill.unitsConsumed)}`,
       `Total Payable: ${formatPKR(activeBill.totalPayable)}`,
       ``,
       `CHARGE BREAKDOWN`,
@@ -263,12 +270,11 @@ export function AiBillAnalysis() {
             {formatKwh(activeBill.unitsConsumed)}
           </p>
           <span
-            className={`font-body text-body-sm tabular-nums ${
-              unitDiff >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
-            }`}
+            className={`font-body text-body-sm tabular-nums ${changeColor(unitChange)}`}
           >
-            {unitDiff >= 0 ? `+${unitDiff}` : unitDiff} kWh ({Number(unitPct) >= 0 ? `+${unitPct}%` : `${unitPct}%`}) vs{' '}
-            {previousBill?.shortMonth || 'Previous'}
+            {unitChange
+              ? `${unitChange.diff >= 0 ? '+' : ''}${unitChange.diff} kWh (${unitChange.pct}) vs ${previousBill?.shortMonth}`
+              : 'No previous bill to compare'}
           </span>
         </Card>
 
@@ -293,7 +299,9 @@ export function AiBillAnalysis() {
               Visual Charge Distribution
             </h2>
             <p className="font-body text-body-sm text-text-secondary">
-              Share of your {formatPKR(activeBill.totalPayable)} total payable
+              {activeBill.totalPayable === null
+                ? 'Share of the charges detected on your bill'
+                : `Share of your ${formatPKR(activeBill.totalPayable)} total payable`}
             </p>
           </div>
 
@@ -370,7 +378,7 @@ export function AiBillAnalysis() {
               <div>
                 <p className="font-label text-label-lg text-text-primary">Electricity charges</p>
                 <p className="font-body text-body-sm text-text-secondary">
-                  {activeBill.unitsConsumed} units across residential tariff slabs
+                  {formatKwh(activeBill.unitsConsumed)} across residential tariff slabs
                 </p>
               </div>
               <span className="font-label text-label-lg text-text-primary tabular-nums">
@@ -552,7 +560,9 @@ export function AiBillAnalysis() {
             Current vs Previous Month Comparison
           </h2>
           <p className="font-body text-body-sm text-text-secondary">
-            {activeBill.billingMonth} compared against {previousBill?.billingMonth || 'October 2026'}
+            {previousBill
+              ? `${activeBill.billingMonth} compared against ${previousBill.billingMonth}`
+              : 'Analyze another bill to compare months.'}
           </p>
         </header>
 
@@ -564,15 +574,15 @@ export function AiBillAnalysis() {
                 {formatKwh(activeBill.unitsConsumed)}
               </span>
               <span className="font-body text-body-sm text-text-secondary tabular-nums">
-                vs {formatKwh(prevUnits)}
+                {previousBill && `vs ${formatKwh(previousBill.unitsConsumed)}`}
               </span>
             </div>
             <span
-              className={`font-label text-label-sm tabular-nums ${
-                unitDiff >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
-              }`}
+              className={`font-label text-label-sm tabular-nums ${changeColor(unitChange)}`}
             >
-              {Number(unitPct) >= 0 ? `+${unitPct}%` : `${unitPct}%`} ({unitDiff >= 0 ? `+${unitDiff}` : unitDiff} kWh)
+              {unitChange
+                ? `${unitChange.pct} (${unitChange.diff >= 0 ? '+' : ''}${unitChange.diff} kWh)`
+                : 'No comparison available'}
             </span>
           </div>
 
@@ -583,15 +593,15 @@ export function AiBillAnalysis() {
                 {formatPKR(activeBill.totalPayable)}
               </span>
               <span className="font-body text-body-sm text-text-secondary tabular-nums">
-                vs {formatPKR(prevTotal)}
+                {previousBill && `vs ${formatPKR(previousBill.totalPayable)}`}
               </span>
             </div>
             <span
-              className={`font-label text-label-sm tabular-nums ${
-                totalDiff >= 0 ? 'text-on-danger-soft' : 'text-on-success-soft'
-              }`}
+              className={`font-label text-label-sm tabular-nums ${changeColor(totalChange)}`}
             >
-              {Number(totalPct) >= 0 ? `+${totalPct}%` : `${totalPct}%`} ({totalDiff >= 0 ? `+${formatPKR(totalDiff)}` : formatPKR(totalDiff)})
+              {totalChange
+                ? `${totalChange.pct} (${totalChange.diff >= 0 ? '+' : ''}${formatPKR(totalChange.diff)})`
+                : 'No comparison available'}
             </span>
           </div>
 
@@ -601,18 +611,16 @@ export function AiBillAnalysis() {
             </span>
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-headline text-headline-md text-text-primary tabular-nums">
-                Rs. {currRate.toFixed(2)}
+                {formatRate(currRate)}
               </span>
               <span className="font-body text-body-sm text-text-secondary tabular-nums">
-                vs Rs. {prevRate.toFixed(2)}
+                {previousBill && `vs ${formatRate(prevRate)}`}
               </span>
             </div>
             <span
-              className={`font-label text-label-sm tabular-nums ${
-                Number(ratePct) <= 0 ? 'text-on-success-soft' : 'text-on-danger-soft'
-              }`}
+              className={`font-label text-label-sm tabular-nums ${changeColor(rateChange)}`}
             >
-              {Number(ratePct) >= 0 ? `+${ratePct}%` : `${ratePct}%`} per kWh
+              {rateChange ? `${rateChange.pct} per kWh` : 'No comparison available'}
             </span>
           </div>
         </div>

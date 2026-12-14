@@ -51,6 +51,7 @@ export function AppShell({
     signIn,
     signUp,
     signOut,
+    showToast,
   } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -94,6 +95,8 @@ export function AppShell({
     try {
       await updatePreferences(formState);
       setSettingsOpen(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
     } finally {
       setSavingSettings(false);
     }

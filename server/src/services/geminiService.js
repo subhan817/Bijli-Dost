@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { env, isGeminiConfigured } from '../config/env.js';
+import { findPreviousBill } from '../utils/billOrder.js';
 
 const GEMINI_TIMEOUT_MS = 45_000;
 
@@ -114,7 +115,8 @@ const billAnalysisSchema = {
   ],
 };
 
-function buildFallbackSampleAnalysis({ provider = 'LESCO', fileName = 'Sample_Bill.pdf', previousBill }) {
+function buildFallbackSampleAnalysis({ provider = 'LESCO', fileName = 'Sample_Bill.pdf', recentBills }) {
+  const previousBill = findPreviousBill(recentBills, { billingMonth: 'December 2026' });
   const prevUnits = previousBill?.unitsConsumed || 286;
   const prevTotal = previousBill?.totalPayable || 16400;
   const prevReading = previousBill?.currentReading || 18762;
@@ -185,17 +187,29 @@ export async function analyzeBillWithGemini({
   mimeType,
   fileName,
   provider = 'LESCO',
-  previousBill,
+  recentBills = [],
   useSample = false,
 }) {
   const client = getGeminiClient();
-  if (!client || useSample) {
-    return buildFallbackSampleAnalysis({ provider, fileName, previousBill });
+  if (useSample) {
+    return buildFallbackSampleAnalysis({ provider, fileName, recentBills });
+  }
+  if (!client) {
+    throw new Error('GEMINI_NOT_CONFIGURED');
   }
 
-  const prevContext = previousBill
-    ? `Previous bill reference: ${previousBill.billingMonth}, ${previousBill.unitsConsumed ?? 'unknown'} kWh, Rs. ${previousBill.totalPayable ?? 'unknown'}, FPA Rs. ${previousBill.charges?.fuelPriceAdjustment || 0}.`
-    : 'No previous bill available for comparison.';
+  // The uploaded bill's month is unknown until it is read, so let the model pick the match
+  const prevContext =
+    recentBills.length > 0
+      ? `Earlier records for this household:
+${recentBills
+  .map(
+    (b) =>
+      `- ${b.billingMonth}: ${b.unitsConsumed ?? 'unknown'} kWh, Rs. ${b.totalPayable ?? 'unknown'}, FPA Rs. ${b.charges?.fuelPriceAdjustment ?? 'unknown'}`
+  )
+  .join('\n')}
+Compare the uploaded bill ONLY with the closest month BEFORE its own billing month. If none is listed, say there is no earlier bill to compare.`
+      : 'No previous bill available for comparison.';
 
   const systemPrompt = `You are Bijli Dost, an expert Pakistani household electricity bill analyzer familiar with LESCO, FESCO, IESCO, MEPCO, GEPCO, HESCO, SEPCO, PESCO, QESCO, and K-Electric bills.
 STRICT ACCURACY RULES:

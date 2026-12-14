@@ -4,6 +4,7 @@ import { isGeminiConfigured } from '../config/env.js';
 import { requireAuthIfConfigured } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/security.js';
 import { dataStore } from '../services/dataStore.js';
+import { findPreviousBill } from '../utils/billOrder.js';
 import {
   analyzeBillWithGemini,
   generateCalculatorTipsWithGemini,
@@ -104,8 +105,7 @@ router.get('/bills/:id', requireAuthIfConfigured, async (req, res, next) => {
       return res.status(404).json({ error: 'Bill not found' });
     }
     const allBills = await dataStore.listBills(req.auth);
-    const index = allBills.findIndex((b) => b.id === bill.id);
-    const previousBill = index >= 0 && index + 1 < allBills.length ? allBills[index + 1] : null;
+    const previousBill = findPreviousBill(allBills, bill);
     res.json({ bill, previousBill });
   } catch (err) {
     next(err);
@@ -120,16 +120,23 @@ router.post(
   async (req, res, next) => {
     try {
       const provider = sanitizeProvider(req.body?.provider);
-      const useSample = req.body?.useSample === 'true' || !req.file;
-      const allBills = await dataStore.listBills(req.auth);
-      const previousBill = allBills[0] || null;
+      const useSample = req.body?.useSample === 'true';
+      if (!useSample && !req.file) {
+        return res.status(400).json({ error: 'Please choose a bill file to analyze.' });
+      }
+      if (!useSample && !isGeminiConfigured()) {
+        return res.status(503).json({
+          error: 'Reading uploaded bills is not available right now. You can still use "Try Sample Bill".',
+        });
+      }
+      const recentBills = (await dataStore.listBills(req.auth)).slice(0, 13);
 
       const analyzed = await analyzeBillWithGemini({
         fileBuffer: req.file?.buffer,
         mimeType: req.file?.mimetype,
         fileName: req.file?.originalname || `${provider}_Dec_2026_Sample.pdf`,
         provider,
-        previousBill,
+        recentBills,
         useSample,
       });
 
@@ -151,8 +158,7 @@ router.post('/bills/:id/insights', aiLimiter, requireAuthIfConfigured, async (re
       return res.status(404).json({ error: 'Bill not found' });
     }
     const allBills = await dataStore.listBills(req.auth);
-    const idx = allBills.findIndex((b) => b.id === bill.id);
-    const previousBill = idx >= 0 && idx + 1 < allBills.length ? allBills[idx + 1] : null;
+    const previousBill = findPreviousBill(allBills, bill);
 
     const { aiInsights, source } = await refreshInsightsWithGemini({ bill, previousBill });
     const updated = await dataStore.updateBillInsights(bill.id, aiInsights, req.auth);

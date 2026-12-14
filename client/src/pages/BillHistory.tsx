@@ -16,6 +16,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
+import { parseBillingMonth } from '@/lib/bills';
 import { formatKwh, formatPKR } from '@/lib/utils';
 
 export function BillHistory() {
@@ -25,6 +26,7 @@ export function BillHistory() {
   const [providerFilter, setProviderFilter] = useState('all');
 
   const handleDeleteBill = async (id: string, month: string) => {
+    if (!window.confirm(`Delete the ${month} bill? This cannot be undone.`)) return;
     try {
       await api.deleteBill(id);
       await refreshBills();
@@ -62,11 +64,14 @@ export function BillHistory() {
     return [...bills]
       .slice(0, 6)
       .reverse()
-      .map((b) => ({
-        month: `${b.shortMonth} 2026`,
-        units: b.unitsConsumed,
-        bill: b.totalPayable,
-      }));
+      .map((b) => {
+        const month = parseBillingMonth(b.billingMonth);
+        return {
+          month: month === null ? b.billingMonth : `${b.shortMonth} ${Math.floor(month / 12)}`,
+          units: b.unitsConsumed,
+          bill: b.totalPayable,
+        };
+      });
   }, [bills]);
 
   return (

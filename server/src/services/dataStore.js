@@ -4,6 +4,7 @@ import {
   DEMO_BILLS,
   DEMO_PREFERENCES,
 } from '../data/demoSeed.js';
+import { sortBills } from '../utils/billOrder.js';
 
 const MAX_DEMO_SESSIONS = 500;
 const demoSessions = new Map();
@@ -85,9 +86,7 @@ export const dataStore = {
 
   async listBills(auth) {
     if (!auth || auth.isDemo) {
-      return [...getDemoState(auth).bills].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+      return sortBills(getDemoState(auth).bills);
     }
 
     const { data, error } = await auth.supabase
@@ -100,8 +99,10 @@ export const dataStore = {
       throw new Error(`Database error loading bills: ${error.message}`);
     }
 
-    return (data || []).map((row) =>
-      mapBillFromDb(row, Array.isArray(row.bill_analysis) ? row.bill_analysis[0] : null)
+    return sortBills(
+      (data || []).map((row) =>
+        mapBillFromDb(row, Array.isArray(row.bill_analysis) ? row.bill_analysis[0] : null)
+      )
     );
   },
 

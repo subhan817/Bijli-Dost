@@ -17,11 +17,7 @@ export function BillScanner() {
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [providerChoice, setProviderChoice] = useState<string>(
-    PRIMARY_PROVIDERS.includes(preferences.provider as (typeof PRIMARY_PROVIDERS)[number])
-      ? preferences.provider
-      : 'LESCO'
-  );
+  const [providerChoice, setProviderChoice] = useState<string>('LESCO');
   const [otherProvider, setOtherProvider] = useState<string>('K-Electric');
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -29,6 +25,17 @@ export function BillScanner() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const effectiveProvider = providerChoice === 'Other' ? otherProvider : providerChoice;
+
+  // Follow the saved provider, which may finish loading after this page opens
+  useEffect(() => {
+    const saved = preferences.provider;
+    if ((OTHER_PROVIDERS as readonly string[]).includes(saved)) {
+      setProviderChoice('Other');
+      setOtherProvider(saved);
+    } else if ((PRIMARY_PROVIDERS as readonly string[]).includes(saved)) {
+      setProviderChoice(saved);
+    }
+  }, [preferences.provider]);
 
   useEffect(() => {
     if (!selectedFile || !selectedFile.type.startsWith('image/')) {

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
+import { findPreviousBill } from '@/lib/bills';
 import { cn, formatKwh, formatPKR, getChange } from '@/lib/utils';
 import type { BillRecord } from '@/types/bill';
 
@@ -16,39 +17,62 @@ function displayNullablePKR(val: number | null | undefined) {
 
 export function AiBillAnalysis() {
   const { id } = useParams<{ id?: string }>();
-  const { bills, language, setLanguage, addOrUpdateBill, showToast } = useApp();
+  const { bills, loadingBills, language, setLanguage, addOrUpdateBill, showToast } = useApp();
 
   const [bill, setBill] = useState<BillRecord | null>(null);
   const [previousBill, setPreviousBill] = useState<BillRecord | null>(null);
+  const [loadingBill, setLoadingBill] = useState(true);
   const [refreshingAi, setRefreshingAi] = useState(false);
 
   useEffect(() => {
     const targetId = id || bills[0]?.id;
-    if (!targetId) return;
-
-    const localIndex = bills.findIndex((b) => b.id === targetId);
-    if (localIndex >= 0) {
-      setBill(bills[localIndex]);
-      setPreviousBill(bills[localIndex + 1] || null);
+    const localBill = bills.find((b) => b.id === targetId) || null;
+    setBill(localBill);
+    setPreviousBill(localBill ? findPreviousBill(bills, localBill) : null);
+    if (!targetId) {
+      setLoadingBill(false);
+      return;
     }
 
+    let cancelled = false;
+    setLoadingBill(true);
     api
       .getBill(targetId)
       .then((res) => {
+        if (cancelled) return;
         setBill(res.bill);
         setPreviousBill(res.previousBill);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingBill(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [id, bills]);
 
-  const activeBill = bill || bills[0];
+  const activeBill = bill;
+  if (!activeBill && (loadingBill || loadingBills)) {
+    return (
+      <AppShell title="AI Bill Analysis" parentCrumb={{ label: 'Analyze Bill', to: '/scan' }}>
+        <Card className="p-8 text-center">
+          <p className="font-body text-body-sm text-text-secondary">Loading bill...</p>
+        </Card>
+      </AppShell>
+    );
+  }
   if (!activeBill) {
     return (
       <AppShell title="AI Bill Analysis" parentCrumb={{ label: 'Analyze Bill', to: '/scan' }}>
         <Card className="p-8 text-center">
-          <p className="font-title text-title-md text-text-primary">No bill selected</p>
+          <p className="font-title text-title-md text-text-primary">
+            {id ? 'Bill not found' : 'No bill selected'}
+          </p>
           <p className="font-body text-body-sm text-text-secondary mt-1 mb-4">
-            Upload or select a bill to inspect its full AI breakdown.
+            {id
+              ? 'This bill may have been deleted or is no longer available.'
+              : 'Upload or select a bill to inspect its full AI breakdown.'}
           </p>
           <Button asChild>
             <Link to="/scan">Analyze a Bill</Link>

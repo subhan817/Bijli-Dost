@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { api } from '@/lib/api';
+import { sortBills } from '@/lib/bills';
 import { isFrontendSupabaseConfigured, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import type { BillRecord, Language, SystemHealth, UserPreferences } from '@/types/bill';
@@ -71,7 +72,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       setLoadingBills(true);
       const data = await api.listBills();
-      setBills(data.bills);
+      setBills(sortBills(data.bills));
     } catch (err) {
       console.error('Failed to fetch bills:', err);
     } finally {
@@ -130,7 +131,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addOrUpdateBill = (bill: BillRecord) => {
-    setBills((prev) => [bill, ...prev.filter((b) => b.id !== bill.id)]);
+    setBills((prev) => sortBills([bill, ...prev.filter((b) => b.id !== bill.id)]));
   };
 
   const signIn = async (email: string, password: string) => {

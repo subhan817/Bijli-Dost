@@ -20,6 +20,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/context/AppContext';
 import { api } from '@/lib/api';
+import { findPreviousBill } from '@/lib/bills';
 import { cn, formatKwh, formatPKR, getChange, getDaysUntil } from '@/lib/utils';
 import type { ApplianceItem } from '@/types/bill';
 
@@ -38,7 +39,7 @@ export function MainDashboard() {
   }, []);
 
   const currentBill = bills[0];
-  const previousBill = bills[1];
+  const previousBill = currentBill ? findPreviousBill(bills, currentBill) : null;
   const firstName = preferences.displayName.split(' ')[0] || 'Subhan';
 
   const sliceCount = range === '3M' ? 3 : range === '6M' ? 6 : bills.length;
@@ -382,7 +383,7 @@ export function MainDashboard() {
             </span>
             <span className="font-label text-label-md text-text-primary tabular-nums">
               {billChange
-                ? `${formatPKR(currentBill.totalPayable)} vs ${formatPKR(previousBill.totalPayable)} (${
+                ? `${formatPKR(currentBill.totalPayable)} vs ${formatPKR(previousBill?.totalPayable)} (${
                     billChange.diff >= 0 ? '+' : ''
                   }${formatPKR(billChange.diff)})`
                 : noComparison}
